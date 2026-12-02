@@ -3,7 +3,15 @@
 Kurzes Protokoll aller Projektentscheidungen, Grundlage für die Kapitel "Vorgehen" und "Reflexion"
 im Bericht. Neue Einträge unten anhängen.
 
-Format: Datum, Entscheidung, Begründung, Alternativen, wer.
+Format: Datum, Entscheidung, Begründung, Alternativen, Status, wer.
+
+Regel (Vorschlag von Mohammad im Review von PR #4): Technische Entscheidungen innerhalb der
+eigenen Schicht ohne Auswirkung auf andere Schichten werden direkt eingetragen.
+Schichtübergreifende oder fachliche Entscheidungen bespricht das Team zuerst, bis dahin stehen
+sie mit **Status: Vorschlag** hier. Bei "Wer" wird zwischen Vorschlag, wesentlichen Ergänzungen
+und Zustimmung unterschieden.
+
+Nummern E-009 bis E-015 vergibt PR #7 (Model), die Einträge aus PR #4 folgen ab E-016.
 
 ---
 
@@ -76,39 +84,78 @@ Format: Datum, Entscheidung, Begründung, Alternativen, wer.
 - **Alternative:** RLS bis nach weiteren User Stories verschieben.
 - **Wer:** Mohammad (Model).
 
-### E-009 · 2026-11-05 · Überschneidungen warnen statt verbieten (E1)
+### E-016 · 2026-11-05 · Überschneidungen warnen statt verbieten (E1)
 
 - **Entscheidung:** Eine Person darf beliebig viele Termine in beliebig vielen Gruppen haben,
   auch am selben Tag oder zur selben Zeit. Der Controller meldet Überschneidungen nur als Warnung:
   `overlap` bei zeitlicher Überlappung von Terminen verschiedener Gruppen, `same-day` bei gleichem
-  Kalendertag ohne Überlappung. Termine derselben Gruppe werden nicht verglichen.
+  Kalendertag ohne Überlappung. Termine derselben Gruppe und persönlich abgesagte Termine werden
+  nicht verglichen. Ein Termin hat eine Pflicht-Dauer statt einer optionalen Endzeit.
 - **Begründung:** Spieler:innen entscheiden selbst, welchen Termin sie wahrnehmen. Ein Verbot
   würde legitime Fälle blockieren, z. B. eine kurze Session vor einer zweiten am Abend.
   Die reine Zeitüberlappung ist eindeutig und gut testbar.
 - **Alternativen:** Überschneidungen verbieten; zusätzlich Mindestabstand inkl. Anfahrt prüfen
   (offener Punkt im Konzept, verworfen, weil Anfahrtszeiten unbekannt sind).
-- **Wer:** Maikel (Controller).
+- **Status:** abgestimmt (Zustimmung Mohammad und Karin im Review von PR #4).
+- **Wer:** Vorschlag Maikel (Controller).
 
-### E-010 · 2026-11-05 · Gruppenleitung und Beitritt per Einladungscode
+### E-017 · 2026-11-05 · Beitritt per Einladungscode
 
-- **Entscheidung:** Jede Gruppe hat eine Gruppenleitung, anfangs die Person, die sie anlegt.
-  Tritt sie aus, übernimmt das am längsten zugehörige Mitglied. Die Leitung benennt die Gruppe um,
-  entfernt Mitglieder, legt Termine an, ändert und sagt sie ab und ändert die
-  Gastgeberreihenfolge. Beitritt per Einladungscode, den Mitglieder teilen (z. B. per WhatsApp):
+- **Entscheidung:** Beitritt per Einladungscode, den Mitglieder teilen (z. B. per WhatsApp):
   ein Code je Gruppe, gültig 7 Tage, beliebig viele Beitritte. Entfernte Personen können erst
-  nach Freigabe durch die Leitung wieder beitreten.
-- **Begründung:** Klare Zuständigkeit für Änderungen, die alle betreffen. Ein Code lässt sich
-  ohne eigene Freundesliste oder Suche über vorhandene Messenger teilen.
-- **Alternativen:** Alle Mitglieder gleichberechtigt; Einladung per E-Mail; Einmal-Codes.
-- **Wer:** Maikel (Controller), Datenmodell durch Mohammad abzustimmen.
+  nach Freigabe durch die Leitung wieder beitreten. Der Code wird zunächst von Hand eingegeben,
+  ein direkter Link in die App folgt eventuell später.
+- **Begründung:** Ein Code lässt sich ohne eigene Freundesliste oder Suche über vorhandene
+  Messenger teilen. `admitGroupMember` allein braucht die `userId` der Person, die die Leitung
+  nicht kennt.
+- **Alternativen:** Aufnahme nur durch die Leitung (E-012); Einladung per E-Mail; Einmal-Codes.
+- **Status:** Vorschlag. Rechte der Gruppenleitung sind in E-010 geregelt, die Umsetzung im Model
+  hat Mohammad als Ergänzung zu US 2 angekündigt.
+- **Wer:** Vorschlag Maikel (Controller), Verzicht auf den direkten Link Karin (View).
 
-### E-011 · 2026-11-05 · Erinnerungen in der App statt Push, Lieferdienst als Stub
+### E-018 · 2026-11-05 · Push-Benachrichtigungen oder Stories 7 bis 9
 
-- **Entscheidung:** Push-Benachrichtigungen werden vorerst nicht umgesetzt. Erinnerungen
-  (Abstimmung, Essenswahl, Bestellung, Bewertung) erscheinen als Hinweise auf der Startseite,
-  Verspätungen am Termin. Die optionalen Stories 7 bis 9 werden umgesetzt, Lieferdienste und
-  Menüs sind feste Beispieldaten ohne echte Bestellung oder Bezahlung.
-- **Begründung:** Push braucht zusätzliche Einrichtung und Tests auf Geräten. Die Stories bleiben
-  so ohne externe Abhängigkeiten testbar.
-- **Alternativen:** Push über `expo-notifications`; echte Lieferdienst-API.
-- **Wer:** Maikel (Controller).
+- **Vorschlag:** Erinnerungen (Abstimmung, Essenswahl, Bestellung, Bewertung, Bestätigung)
+  erscheinen als Hinweise auf der Startseite, Verspätungen am Termin. Lieferdienste und Menüs
+  sind feste Beispieldaten ohne echte Bestellung oder Bezahlung.
+- **Einwand (Mohammad):** Gerade bei Verspätungen (Story 6) muss man ohne Push die App offen
+  halten. Push könnte mehr Nutzen bringen als die optionalen Essens-Stories.
+- **Grober Aufwandsvergleich:**
+  - Push mit `expo-notifications`: Remote-Push läuft auf Android nicht in Expo Go, nötig ist ein
+    Development Build (EAS). Dazu Push-Token je Gerät speichern, Versand serverseitig auslösen
+    (z. B. Supabase Edge Function oder Datenbank-Trigger), Tests auf echten Geräten. Berührt
+    alle drei Schichten.
+  - Stories 7 bis 9: reine Controller-Logik (Mehrheit, Stub-Daten, Zeitfenster) plus drei
+    Tabellen im Model und drei Screens. Gut mit Unit-Tests prüfbar, keine neue Infrastruktur.
+  - Mittelweg: lokale Erinnerungen (`expo-notifications` ohne Server) für Stories 7 und 5.
+    Hilft bei Verspätungen anderer aber nicht.
+- **Status:** offen, Entscheidung im nächsten Teamtreffen.
+- **Wer:** Vorschlag Maikel (Controller), Einwand Mohammad (Model).
+
+### E-019 · 2026-12-02 · Gastgeber-Rotation als Warteschlange, kein Tausch
+
+- **Vorschlag:** Die Reihenfolge aus `host_position` ist eine Warteschlange der hostingbereiten
+  Mitglieder. Beim Anlegen eines Termins rückt die geplante Gastgeber:in ans Ende, bei einer
+  Absage wieder ganz nach vorn. Eine Vertretung (tatsächlicher Host) ändert die Reihenfolge
+  nicht. Einen eigenen Tausch zweier Termine gibt es nicht, er wird als zwei Vertretungen
+  abgebildet. Wer die Bereitschaft einschaltet, kommt ans Ende.
+- **Begründung:** Passt direkt zur Model-API aus PR #7 (`positionChanges` werden atomar mit dem
+  Termin gespeichert). Mehrere kommende Termine bekommen automatisch verschiedene Personen.
+  Ohne Tausch braucht es keine Zustimmungsanfragen und keine weitere Model-Funktion.
+- **Alternativen:** Feste Reihenfolge, nächste Person aus dem letzten nicht abgesagten Termin
+  abgeleitet (Entwurf vom 05.11.); Tausch mit oder ohne Zustimmung beider Gastgeber:innen.
+- **Status:** Vorschlag, beantwortet Mohammads Fragen zur Rotation im Review von PR #4.
+- **Wer:** Vorschlag Maikel (Controller), Datenbasis Mohammad (Model).
+
+### E-020 · 2026-12-02 · Abschluss eines Termins durch die Gastgeber:in
+
+- **Vorschlag:** Ein Termin gilt erst als stattgefunden, wenn die tatsächliche Gastgeber:in
+  (sonst die geplante) ihn bestätigt (`completed`). Dabei hält sie fest, wer anwesend war. Nur
+  bestätigte Termine zählen in der Statistik (E2), bewerten (Story 5) dürfen nur bestätigte
+  Anwesende.
+- **Begründung:** Im Treffen am 31.10. besprochen, im Model mit `confirmSession` schon angelegt.
+  Abgesagte oder ausgefallene Termine verfälschen so weder Statistik noch Bewertungen.
+- **Alternative:** Termin gilt mit Ablauf der Zeit als stattgefunden, alle Mitglieder ohne
+  Absage dürfen bewerten.
+- **Status:** Vorschlag.
+- **Wer:** Idee aus dem Teamtreffen, Model-Entwurf Mohammad, Controller-Regeln Maikel.

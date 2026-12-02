@@ -1,7 +1,21 @@
 # Schnittstelle Controller -> View
 
-Entwurf vom 05.11.2026 zur Abstimmung mit Karin (View) und Mohammad (Model).
+Entwurf vom 05.11.2026, überarbeitet am 02.12.2026 nach dem Review von Karin (View) und
+Mohammad (Model) und abgeglichen mit der Model-API aus PR #7.
 Owner: Maikel (Controller). Maßgeblich wird nach der Umsetzung `src/controller/index.ts`.
+
+**Stand der Abstimmung:**
+
+| Bereich                                                       | Stand                                    |
+| ------------------------------------------------------------- | ---------------------------------------- |
+| Grundsätze, gemeinsame Typen, Konto                           | abgestimmt                               |
+| Gruppen, Teilnahme, Übersicht, Kalender, Überschneidungen     | abgestimmt, Details folgen bei Umsetzung |
+| Gastgeber-Rotation, Abschluss eines Termins                   | Vorschlag, mit Mohammad abzustimmen      |
+| Einladungen, Orte                                             | Vorschlag, Model-Umsetzung steht aus     |
+| Vorschläge, Bewertung, Verspätung, Essen, Statistik (3 bis 9) | Entwurf, Details bei Beginn der Story    |
+
+Entwürfe zeigen die Richtung. Die Einzelheiten stimmen wir gemeinsam ab, sobald die jeweilige
+Story angegangen wird.
 
 Dieses Dokument legt fest, was die View aus `@controller` importieren kann. Was dafür im
 Datenmodell noch fehlt, steht in den [Anforderungen an das Model](model-anforderungen.md).
@@ -20,8 +34,10 @@ nur gewarnt.
 | Orte                                     | -       | [Orte](#orte)                                          |
 | Nächste Termine, Hinweise                | 1, 7    | [Übersicht](#übersicht-story-1-useupcomingoverview)    |
 | Terminkalender, anlegen, ändern, absagen | -       | [Kalender](#terminkalender)                            |
+| Teilnahme und persönliche Absage         | -       | [Teilnahme](#teilnahme)                                |
 | Überschneidungswarnung                   | E1      | [Überschneidungen](#überschneidungen-e1)               |
-| Gastgeber-Rotation, Vertretung, Tausch   | 2       | [Gastgeber](#gastgeber-rotation-story-2)               |
+| Gastgeber-Rotation, Bereitschaft         | 2       | [Gastgeber](#gastgeber-rotation-story-2)               |
+| Termin bestätigen, Anwesenheit           | 2, 5    | [Abschluss](#abschluss-eines-termins)                  |
 | Ablauf eines Termins                     | 3 bis 9 | [Zeitfenster](#ablauf-eines-termins)                   |
 | Vorschläge und Abstimmung                | 3, 4    | [Vorschläge](#vorschläge-und-abstimmung-story-3-und-4) |
 | Bewertung                                | 5       | [Bewertung](#bewertung-story-5)                        |
@@ -40,7 +56,8 @@ der App (siehe [Übersicht](#übersicht-story-1-useupcomingoverview)).
    (`useMyGroups`, `useCalendar`, ...). Änderungen sind `async`-Funktionen (`createGroup`,
    `cancelSession`, ...). Beides ist eine dünne Hülle um reine, getestete Funktionen.
 3. **Einheitlicher Ladezustand.** Jeder lesende Hook liefert `LoadState<T>` mit `loading`,
-   `ready` oder `error` und eine Funktion `reload()`.
+   `ready` oder `error` und eine Funktion `reload()`. Beim Neuladen bleibt der bisherige Stand
+   sichtbar (`ready` mit `refreshing: true`), `loading` gibt es nur beim ersten Laden.
 4. **Änderungen werfen nicht.** Jede ändernde Funktion liefert `ActionResult<T>`, also entweder
    `{ ok: true, data }` oder `{ ok: false, error }`.
 5. **Automatisch aktuell.** Nach einer erfolgreichen Änderung laden betroffene Hooks von selbst
@@ -98,7 +115,7 @@ flowchart TB
 /** Ergebnis jedes lesenden Hooks. */
 export type LoadState<T> =
   | { status: 'loading' }
-  | { status: 'ready'; data: T }
+  | { status: 'ready'; data: T; refreshing: boolean } // refreshing: lädt im Hintergrund neu
   | { status: 'error'; error: ControllerError };
 
 /** Lesende Hooks liefern zusätzlich reload(). */
@@ -125,6 +142,7 @@ export type ControllerErrorCode =
   | 'session-cancelled' // Termin ist abgesagt
   | 'window-closed' // Zeitfenster vorbei oder noch nicht offen
   // Allgemein
+  | 'conflict' // Daten wurden inzwischen von jemand anderem geändert, neu laden
   | 'invalid-input' // Eingabe unvollständig oder ungültig
   | 'not-found' // Datensatz existiert nicht (mehr)
   | 'network' // keine Verbindung
@@ -145,24 +163,25 @@ export interface UserRef {
 
 Vorschlag für UI-Texte (Entscheidung der View):
 
-| `code`                | Beispieltext                                                     |
-| --------------------- | ---------------------------------------------------------------- |
-| `invalid-credentials` | "E-Mail oder Passwort ist falsch."                               |
-| `username-taken`      | "Dieser Benutzername ist schon vergeben."                        |
-| `email-taken`         | "Mit dieser E-Mail gibt es schon ein Konto."                     |
-| `weak-password`       | "Das Passwort braucht mindestens 8 Zeichen."                     |
-| `not-signed-in`       | "Bitte melde dich an."                                           |
-| `forbidden`           | "Dafür fehlt dir die Berechtigung."                              |
-| `not-group-admin`     | "Das kann nur die Gruppenleitung."                               |
-| `invite-invalid`      | "Diesen Einladungscode gibt es nicht."                           |
-| `invite-expired`      | "Die Einladung ist abgelaufen. Bitte frag nach einer neuen."     |
-| `join-blocked`        | "Du kannst dieser Gruppe gerade nicht beitreten."                |
-| `session-cancelled`   | "Dieser Termin wurde abgesagt."                                  |
-| `window-closed`       | "Das ist gerade nicht möglich, das Zeitfenster ist geschlossen." |
-| `invalid-input`       | "Bitte prüfe deine Eingabe."                                     |
-| `not-found`           | "Das gibt es nicht mehr."                                        |
-| `network`             | "Keine Verbindung. Bitte versuche es erneut."                    |
-| `unknown`             | "Etwas ist schiefgelaufen. Bitte erneut laden."                  |
+| `code`                | Beispieltext                                                        |
+| --------------------- | ------------------------------------------------------------------- |
+| `invalid-credentials` | "E-Mail oder Passwort ist falsch."                                  |
+| `username-taken`      | "Dieser Benutzername ist schon vergeben."                           |
+| `email-taken`         | "Mit dieser E-Mail gibt es schon ein Konto."                        |
+| `weak-password`       | "Das Passwort braucht mindestens 8 Zeichen."                        |
+| `not-signed-in`       | "Bitte melde dich an."                                              |
+| `forbidden`           | "Dafür fehlt dir die Berechtigung."                                 |
+| `not-group-admin`     | "Das kann nur die Gruppenleitung."                                  |
+| `invite-invalid`      | "Diesen Einladungscode gibt es nicht."                              |
+| `invite-expired`      | "Die Einladung ist abgelaufen. Bitte frag nach einer neuen."        |
+| `join-blocked`        | "Du kannst dieser Gruppe gerade nicht beitreten."                   |
+| `session-cancelled`   | "Dieser Termin wurde abgesagt."                                     |
+| `window-closed`       | "Das ist gerade nicht möglich, das Zeitfenster ist geschlossen."    |
+| `conflict`            | "Das wurde gerade geändert. Bitte lade neu und versuch es nochmal." |
+| `invalid-input`       | "Bitte prüfe deine Eingabe."                                        |
+| `not-found`           | "Das gibt es nicht mehr."                                           |
+| `network`             | "Keine Verbindung. Bitte versuche es erneut."                       |
+| `unknown`             | "Etwas ist schiefgelaufen. Bitte erneut laden."                     |
 
 ## Konto: `useAuth()`
 
@@ -236,8 +255,9 @@ export interface GroupSummary {
 }
 
 export interface GroupMember extends UserRef {
-  joinedAt: Date;
+  joinedAt: Date; // Beginn der aktuellen Mitgliedschaft, nach Wiedereintritt neu
   role: GroupRole;
+  willingToHost: boolean; // selbst gewählt, siehe Gastgeber-Rotation
 }
 
 export interface RemovedUser extends UserRef {
@@ -265,7 +285,11 @@ export function useGroup(groupId: string): Loadable<GroupDetails>;
 
 export function createGroup(name: string): Promise<ActionResult<GroupSummary>>;
 export function renameGroup(groupId: string, name: string): Promise<ActionResult<GroupSummary>>; // Leitung
-export function leaveGroup(groupId: string): Promise<ActionResult<MembershipChange>>;
+/** successorUserId nur für die Leitung, fehlend = Vorschlag aus successorIfAdminLeaves. */
+export function leaveGroup(
+  groupId: string,
+  options?: { successorUserId?: string },
+): Promise<ActionResult<MembershipChange>>;
 export function removeMember(
   groupId: string,
   userId: string,
@@ -281,14 +305,21 @@ Regeln:
 - **Entfernte Personen** können über keinen Einladungscode wieder beitreten, bis die Leitung
   `allowRejoin` aufruft. Danach geht es mit einem gültigen Code wieder. Die Freigabe macht
   niemanden automatisch zum Mitglied.
-- **Austritt der Leitung:** Es übernimmt das Mitglied mit dem frühesten Beitrittsdatum, bei
-  Gleichstand die kleinere `userId`. Die View kann das vorher mit `successorIfAdminLeaves`
-  anzeigen.
+- **Austritt und Entfernen löschen nichts.** Die Mitgliedschaft wird deaktiviert, die Person
+  verlässt die Gastgeber-Reihenfolge. Vergangene Termine, Gastgeberzuordnungen, Anwesenheiten,
+  Stimmen und Bewertungen bleiben unverändert erhalten.
+- **Wiedereintritt** reaktiviert dieselbe Mitgliedschaft mit neuem `joinedAt`. Die frühere
+  Rolle als Leitung und der frühere Platz in der Reihenfolge kommen nicht zurück, die
+  Hosting-Bereitschaft bleibt erhalten.
+- **Austritt der Leitung:** Der Controller schlägt das Mitglied mit dem frühesten `joinedAt`
+  vor, bei Gleichstand die kleinere `userId` (`successorIfAdminLeaves`). Die Leitung kann beim
+  Austritt eine andere Person wählen. Ohne Nachfolge kann die Leitung nur austreten, wenn sie
+  das letzte Mitglied ist.
 - **Letztes Mitglied tritt aus:** Die Gruppe wird mit allen Daten gelöscht. Die View fragt
   vorher nach (`memberCount === 1`).
 - **Kommende Termine** von ausgetretenen oder entfernten Personen als Gastgeber:in bleiben
-  bestehen, haben dann aber keine Gastgeber:in. Sie kommen in `sessionsWithoutHost` zurück und
-  erscheinen bei der Leitung als Hinweis `assign-host`.
+  bestehen. Sie kommen in `sessionsWithoutHost` zurück und erscheinen bei der Leitung als
+  Hinweis `assign-host`, bis sie eine Vertretung benennt.
 - Freiwillige Übergabe der Leitung per Anfrage und Zustimmung kommt später.
 
 ```mermaid
@@ -296,10 +327,10 @@ flowchart TD
     A["leaveGroup(groupId)"] --> B{"Letztes Mitglied?"}
     B -- ja --> X["Gruppe löschen"]
     B -- nein --> C{"Bin ich Gruppenleitung?"}
-    C -- nein --> D["Mitgliedschaft entfernen"]
-    C -- ja --> E["Nachfolge bestimmen:<br/>frühestes joinedAt,<br/>dann kleinste userId"]
-    E --> F["Leitung übertragen und<br/>Mitgliedschaft entfernen<br/>in einem Schritt"]
-    D --> G["Eigene kommende Termine<br/>als Gastgeber:in: Gastgeber offen"]
+    C -- nein --> D["Mitgliedschaft deaktivieren"]
+    C -- ja --> E["Nachfolge: gewählte Person<br/>oder frühestes joinedAt,<br/>dann kleinste userId"]
+    E --> F["Leitung übertragen und<br/>Mitgliedschaft deaktivieren<br/>in einem Schritt"]
+    D --> G["Eigene kommende Termine<br/>als Gastgeber:in: Hinweis<br/>assign-host an die Leitung"]
     F --> G
     G --> H["ok: MembershipChange"]
     X --> H
@@ -352,7 +383,10 @@ Regeln:
   React Native), z. B. "Tritt unserer D&D-Gruppe 'Die Würfelrunde' bei: Code K7QM-4XPA, gültig
   bis 12.11.". Ein direkter Link in die App ist ein offener Punkt.
 - **Bereits Mitglied:** `joinGroup` liefert `ok` ohne Änderung.
-- Neue Mitglieder kommen ans Ende der Gastgeberreihenfolge.
+- Neue Mitglieder sind zunächst nicht hostingbereit. Erst wenn sie ihre Bereitschaft erklären,
+  kommen sie ans Ende der Gastgeberreihenfolge.
+- Mohammad setzt den Einladungscode als Ergänzung zu US 2 um. Bis dahin nimmt die Leitung
+  Mitglieder über `admitGroupMember` auf, dafür braucht sie aber die `userId` der Person.
 
 ```mermaid
 flowchart TD
@@ -365,7 +399,7 @@ flowchart TD
     F -- ja --> OK1["ok, keine Änderung"]
     F -- nein --> G{"entfernt und nicht freigegeben?"}
     G -- ja --> E3["join-blocked"]
-    G -- nein --> H["Mitglied werden,<br/>joinedAt = jetzt,<br/>ans Ende der Rotation"]
+    G -- nein --> H["Mitglied werden oder<br/>reaktivieren, joinedAt = jetzt"]
     H --> OK2["ok: GroupSummary"]
 ```
 
@@ -439,7 +473,10 @@ export function archiveLocation(locationId: string): Promise<ActionResult<void>>
 > sehen.
 
 ```ts
-export type SessionStatus = 'planned' | 'cancelled';
+export type SessionStatus =
+  | 'planned' // angelegt, noch nicht bestätigt (auch wenn die Zeit schon vorbei ist)
+  | 'completed' // von der Gastgeber:in als stattgefunden bestätigt
+  | 'cancelled';
 
 export interface SessionSummary {
   id: string;
@@ -448,9 +485,12 @@ export interface SessionSummary {
   startsAt: Date;
   endsAt: Date;
   location: { id: string; label: string; address: string };
-  host: UserRef | null; // null = Gastgeber:in offen
+  plannedHost: UserRef; // laut Rotation, bleibt fest
+  host: UserRef | null; // tatsächlich: Vertretung oder plannedHost, null = Person ist ausgetreten
   status: SessionStatus;
   cancelReason: string | null;
+  myParticipation: 'attending' | 'opted-out'; // siehe Teilnahme
+  participantCount: number; // aktive Mitglieder ohne persönliche Absage
   lateReportCount: number; // Story 6
   warnings: ScheduleWarning[]; // E1, leer = keine Überschneidung
 }
@@ -467,7 +507,8 @@ export type TodoKind =
   | 'choose-delivery' // Gastgeber:in soll Lieferdienst wählen (Story 8)
   | 'order' // Bestellung noch nicht abgegeben (Story 9)
   | 'rate' // vergangener Termin noch nicht bewertet (Story 5)
-  | 'assign-host'; // Leitung: Termin ohne Gastgeber:in
+  | 'confirm-session' // Gastgeber:in: Termin vorbei, noch nicht bestätigt
+  | 'assign-host'; // Leitung: Gastgeber:in ausgetreten oder nicht mehr bereit
 
 export interface Todo {
   kind: TodoKind;
@@ -543,7 +584,8 @@ export function useCalendar(range: DateRange, filter?: CalendarFilter): Loadable
 export interface SessionDetails {
   session: SessionSummary;
   canEdit: boolean; // Leitung, solange der Termin nicht vorbei ist
-  canChangeHost: boolean; // Leitung oder aktuelle Gastgeber:in
+  canChangeHost: boolean; // Leitung, solange der Termin geplant ist
+  canConfirm: boolean; // Gastgeber:in, nach Beginn, solange nicht bestätigt
   phase: SessionPhase; // siehe Ablauf eines Termins
 }
 
@@ -554,7 +596,7 @@ export interface SessionDraft {
   startsAt: Date;
   durationMinutes: number; // 30 bis 1440, Vorschlag im Formular: 240
   locationId: string;
-  hostUserId?: string; // fehlend = nächste Person laut Rotation
+  plannedHostUserId?: string; // fehlend = nächste Person laut Rotation
 }
 
 export type SessionChange = Partial<
@@ -591,8 +633,11 @@ Regeln:
   Bestellungen bleiben erhalten.
 - **Absagen:** nur kommende Termine. Kein Löschen: der Termin bleibt mit `status: 'cancelled'`
   und optionalem Grund (bis 200 Zeichen) im Kalender sichtbar. Abgesagte Termine zählen nicht
-  für Übersicht, Überschneidungen, Rotation, Statistik und Hinweise. Eine Absage kann nicht
+  für Übersicht, Überschneidungen, Rotation, Statistik und Hinweise. Die geplante Gastgeber:in
+  rückt in der Reihenfolge wieder nach vorn (siehe Gastgeber-Rotation). Eine Absage kann nicht
   zurückgenommen werden, stattdessen wird ein neuer Termin angelegt.
+- **Geplante Gastgeber:in** wird beim Anlegen festgelegt und beim Ändern nicht neu bestimmt.
+  Fällt sie aus, benennt die Leitung eine Vertretung.
 - **Bereich:** `useCalendar` liefert jeden Tag im Bereich, auch leere. Höchstens 62 Tage, sonst
   `invalid-input`.
 - **Validierung:** Ort muss zur Gruppe gehören und darf nicht archiviert sein, Gastgeber:in muss
@@ -606,7 +651,9 @@ stateDiagram-v2
     geplant --> abgesagt: cancelSession (Leitung)
     geplant --> laeuft: Beginn erreicht
     laeuft --> beendet: Ende erreicht
-    beendet --> [*]
+    laeuft --> bestaetigt: confirmSession (Gastgeber:in)
+    beendet --> bestaetigt: confirmSession (Gastgeber:in)
+    bestaetigt --> [*]
     abgesagt --> [*]
 ```
 
@@ -626,6 +673,31 @@ sequenceDiagram
     C-->>V: ok, session und warnings
     Note over C: Übersicht und Kalender laden neu
 ```
+
+## Teilnahme
+
+Alle aktiven Mitglieder einer Gruppe gelten bei geplanten Terminen standardmäßig als
+Teilnehmende (Entscheidung E-015). Wer nicht kann, z. B. wegen einer Überschneidung, sagt für
+diesen einen Termin persönlich ab.
+
+```ts
+export interface Participant extends UserRef {
+  isHost: boolean;
+}
+
+export function useParticipants(sessionId: string): Loadable<Participant[]>;
+
+/** Eigene Teilnahme an einem geplanten Termin absagen. Jedes Mitglied. */
+export function optOut(sessionId: string): Promise<ActionResult<SessionSummary>>;
+```
+
+- Nur für geplante, noch nicht begonnene Termine, sonst `window-closed` bzw.
+  `session-cancelled`. Wiederholtes Absagen ändert nichts.
+- Die Gastgeber:in kann nicht absagen (`invalid-input`). Sie bittet stattdessen die Leitung um
+  eine Vertretung.
+- Die Teilnehmerliste ist eine Planungssicht aus den aktuellen Mitgliedschaften. Wer
+  tatsächlich da war, hält die Gastgeber:in nach dem Termin fest (siehe Abschluss).
+- Eine Absage zurücknehmen geht noch nicht, das Model bietet dafür bisher keine Funktion.
 
 ## Überschneidungen (E1)
 
@@ -658,15 +730,17 @@ export interface ScheduleWarning {
 | A endet genau, wenn B beginnt                                    | `same-day`                 |
 | A und B aus **derselben** Gruppe                                 | keine Warnung              |
 | A oder B abgesagt                                                | keine Warnung              |
+| für A oder B persönlich abgesagt                                 | keine Warnung              |
 | beliebig viele Termine gleichzeitig                              | jede Paarung wird gemeldet |
 
 - Überlappung heißt `A.startsAt < B.endsAt` und `B.startsAt < A.endsAt`.
 - Geprüft werden nur Termine der angemeldeten Person, also aus ihren Gruppen.
 - Vorschlag für die View: `overlap` als deutliche Warnung, `same-day` als leiser Hinweis.
+  Neben der Warnung kann sie direkt `optOut` für einen der beiden Termine anbieten.
 
 ```mermaid
 flowchart LR
-    S["Termin A, Termin B"] --> Q0{"einer abgesagt?"}
+    S["Termin A, Termin B"] --> Q0{"einer abgesagt,<br/>auch persönlich?"}
     Q0 -- ja --> N["keine Warnung"]
     Q0 -- nein --> Q1{"andere Gruppe?"}
     Q1 -- nein --> N
@@ -682,60 +756,104 @@ flowchart LR
 > Als Spieler:in will ich, dass der Gastgeber-Ort in der Gruppe rotiert, damit der Aufwand fair
 > verteilt ist.
 
+Stand: Vorschlag, mit Mohammad abzustimmen. Grundlage ist die Model-API aus PR #7: Die
+Reihenfolge liegt in `host_position` je Mitgliedschaft, der Controller berechnet sie und
+speichert Änderungen gemeinsam mit dem Anlegen oder Absagen eines Termins.
+
 ```ts
 export interface HostRotation {
-  order: GroupMember[]; // feste Reihenfolge
-  nextHost: GroupMember | null; // wer beim nächsten neuen Termin dran ist
+  order: GroupMember[]; // Warteschlange, vorn = als Nächstes dran, nur hostingbereite Mitglieder
+  nextHost: GroupMember | null; // order[0], null = niemand ist bereit
+  notWilling: GroupMember[]; // Mitglieder ohne Bereitschaft
   canEdit: boolean; // Leitung
 }
 
 export function useHostRotation(groupId: string): Loadable<HostRotation>;
 
-/** Reihenfolge ändern. Nur Leitung. memberIds = genau alle Mitglieder. */
-export function reorderHosts(
+/** Eigene Bereitschaft ändern. Jedes Mitglied für sich selbst. */
+export function setHostingWillingness(
   groupId: string,
-  memberIds: string[],
+  willing: boolean,
 ): Promise<ActionResult<HostRotation>>;
 
-/** Vertretung bei Ausfall: andere Person übernimmt einen Termin. Leitung oder aktuelle Gastgeber:in. */
-export function setSessionHost(
+/** Reihenfolge ändern. Nur Leitung. userIds = genau alle hostingbereiten Mitglieder. */
+export function reorderHosts(
+  groupId: string,
+  userIds: string[],
+): Promise<ActionResult<HostRotation>>;
+
+/** Vertretung: andere Person übernimmt einen Termin. Nur Leitung. */
+export function setSubstituteHost(
   sessionId: string,
   userId: string,
 ): Promise<ActionResult<SessionSummary>>;
-
-/** Tausch: zwei Termine derselben Gruppe tauschen ihre Gastgeber:innen.
- *  Leitung oder eine der beiden Gastgeber:innen. */
-export function swapSessionHosts(
-  sessionIdA: string,
-  sessionIdB: string,
-): Promise<ActionResult<[SessionSummary, SessionSummary]>>;
 ```
 
 Regeln:
 
-- Jeder Termin merkt sich, **wer laut Rotation dran war** (geplant) und **wer tatsächlich
-  Gastgeber:in ist**. Vertretung und Tausch ändern nur die tatsächliche Person.
-- **Nächste Person:** das Mitglied nach der laut Rotation geplanten Person des letzten nicht
-  abgesagten Termins. Am Ende geht es von vorn los. Ohne bisherigen Termin beginnt die
-  Reihenfolge vorn. Ist die geplante Person nicht mehr Mitglied, geht es vorn weiter.
-- **Fairness:** Wer bei Ausfall vertreten wird, verliert seinen Platz nicht dauerhaft, da die
-  Rotation an der geplanten Person weiterläuft. Für einen echten Ausgleich ist der Tausch gedacht.
-- **Abgesagte Termine** zählen nicht. Die geplante Person ist beim nächsten Termin wieder dran.
-- Vertretung und Tausch nur für kommende, nicht abgesagte Termine, sonst `window-closed` bzw.
-  `session-cancelled`. Neue Gastgeber:in muss Mitglied sein.
-- `reorderHosts` mit fehlenden oder doppelten IDs liefert `invalid-input`.
+- **Freiwillig:** Gastgeber:in wird nur, wer selbst seine Bereitschaft erklärt hat. Neue
+  Mitglieder sind zunächst nicht bereit. Wer die Bereitschaft einschaltet, kommt ans Ende der
+  Warteschlange, wer sie abschaltet, verlässt sie. Bereits gebuchte Termine behalten ihre
+  Gastgeber:in.
+- **Warteschlange:** Wer vorn steht, ist beim nächsten neuen Termin dran. Beim Anlegen rückt
+  die geplante Gastgeber:in ans Ende, die anderen rücken auf. Das gilt auch, wenn die Leitung
+  jemand anderen als die erste Person wählt. Mehrere kommende Termine bekommen so
+  nacheinander verschiedene Personen.
+- **Absage eines Termins:** Die geplante Gastgeber:in rückt wieder ganz nach vorn und ist beim
+  nächsten neuen Termin dran, sofern sie noch Mitglied und bereit ist.
+- **Vertretung:** Fällt die Gastgeber:in aus, benennt die Leitung eine andere Person als
+  tatsächliche Gastgeber:in. Die Warteschlange ändert sich dadurch nicht: Die geplante Person
+  hat ihren Zug verbraucht, die Vertretung behält ihren Platz.
+- **Kein Tausch:** Einen eigenen Tausch zweier Termine gibt es nicht. Er lässt sich als zwei
+  Vertretungen abbilden.
+- Positionen und Termin werden in einem Schritt gespeichert. Hat jemand anderes die
+  Reihenfolge inzwischen geändert, liefert die Funktion `conflict`, die View lädt neu.
+- Vertretung nur für geplante, nicht abgesagte Termine, sonst `window-closed` bzw.
+  `session-cancelled`. Die Vertretung muss aktives Mitglied sein, aber nicht hostingbereit.
+- `reorderHosts` mit fehlenden, doppelten oder nicht bereiten Personen liefert `invalid-input`.
 
 ```mermaid
 flowchart LR
-    subgraph Reihenfolge
+    subgraph S0["Start"]
         direction LR
-        P1["1 Alex"] --> P2["2 Bea"] --> P3["3 Cem"] --> P1
+        A0["1 Alex"] --- B0["2 Bea"] --- C0["3 Cem"]
     end
-    T1["Termin 1<br/>geplant Alex<br/>tatsächlich Alex"]
-    T2["Termin 2<br/>geplant Bea<br/>tatsächlich Cem (Vertretung)"]
-    T3["Termin 3<br/>geplant Cem<br/>nächster neuer Termin"]
-    T1 --> T2 --> T3
+    subgraph S1["Termin 1 angelegt: Alex"]
+        direction LR
+        B1["1 Bea"] --- C1["2 Cem"] --- A1["3 Alex"]
+    end
+    subgraph S2["Termin 2 angelegt: Bea"]
+        direction LR
+        C2["1 Cem"] --- A2["2 Alex"] --- B2["3 Bea"]
+    end
+    subgraph S3["Termin 2 abgesagt"]
+        direction LR
+        B3["1 Bea"] --- C3["2 Cem"] --- A3["3 Alex"]
+    end
+    S0 --> S1 --> S2 --> S3
 ```
+
+## Abschluss eines Termins
+
+Stand: Vorschlag. Die Bestätigung gibt es im Model schon (`confirmSession`), die Erfassung der
+Anwesenheit noch nicht.
+
+Ein Termin gilt nicht schon durch Zeitablauf als stattgefunden. Die tatsächliche Gastgeber:in
+(ohne Vertretung die geplante) bestätigt ihn und hält fest, wer da war.
+
+```ts
+/** Nur die Gastgeber:in, ab Beginn. attendeeUserIds folgt, sobald das Model es kann. */
+export function confirmSession(
+  sessionId: string,
+  attendeeUserIds?: string[],
+): Promise<ActionResult<SessionSummary>>;
+```
+
+- Nach dem Ende erhält die Gastgeber:in den Hinweis `confirm-session`, bis sie bestätigt.
+- Vor Beginn liefert `confirmSession` `window-closed`.
+- Bestätigte Termine haben `status: 'completed'`. Nur sie zählen in der Statistik (E2).
+- Bewerten (Story 5) dürfen nur Personen, die als anwesend bestätigt wurden.
+- Die Warteschlange ändert sich durch die Bestätigung nicht.
 
 ## Ablauf eines Termins
 
@@ -746,7 +864,8 @@ sind Konstanten im Controller und damit leicht änderbar.
 export type SessionPhase =
   | 'upcoming' // geplant, Beginn in der Zukunft
   | 'running' // zwischen Beginn und Ende
-  | 'finished' // vorbei
+  | 'finished' // vorbei, noch nicht bestätigt
+  | 'completed' // von der Gastgeber:in bestätigt
   | 'cancelled';
 
 export interface TimeWindow {
@@ -763,7 +882,7 @@ export interface TimeWindow {
 | Lieferdienst wählen       | Essenswahl geschlossen | Beginn            | -                                                              |
 | Bestellung abgeben        | Lieferdienst gewählt   | Beginn            | -                                                              |
 | Verspätung melden         | 12 h vor Beginn        | Ende              | `LATE_OPENS_HOURS_BEFORE = 12`                                 |
-| Bewerten                  | Ende                   | 14 Tage nach Ende | `RATING_OPEN_DAYS = 14`                                        |
+| Bewerten                  | Bestätigung            | 14 Tage nach Ende | `RATING_OPEN_DAYS = 14`                                        |
 
 ```mermaid
 timeline
@@ -776,13 +895,16 @@ timeline
                : Lieferdienst wählen durch Gastgebende
                : Bestellungen öffnen
     Beginn : Bestellungen schließen
-    Ende : Bewertung öffnet für 14 Tage
+    Ende : Gastgeber:in bestätigt Termin und Anwesende
+         : Bewertung öffnet bis 14 Tage nach Ende
 ```
 
 Außerhalb eines Fensters liefern die ändernden Funktionen `window-closed`. Bei abgesagten
 Terminen liefern sie `session-cancelled`.
 
 ## Vorschläge und Abstimmung (Story 3 und 4)
+
+Stand: Entwurf, Details bei Beginn der Story.
 
 > Als Spieler:in will ich Inhalte für die nächste Session vorschlagen und vor dem Termin über
 > die Vorschläge abstimmen.
@@ -832,6 +954,8 @@ export function withdrawVote(sessionId: string): Promise<ActionResult<ProposalBo
 
 ## Bewertung (Story 5)
 
+Stand: Entwurf, Details bei Beginn der Story.
+
 > Als Spieler:in will ich nach der Session Gastgeber:in, Verpflegung und Abend bewerten.
 
 ```ts
@@ -864,12 +988,16 @@ export function rateSession(
 ): Promise<ActionResult<RatingSummary>>;
 ```
 
-- Bewerten nur durch Mitglieder, nur im Bewertungsfenster, einmal je Termin. Erneutes
+- Bewerten nur durch Personen, die die Gastgeber:in als anwesend bestätigt hat, nur bei
+  bestätigten Terminen, nur im Bewertungsfenster, einmal je Termin. Erneutes
   `rateSession` überschreibt die eigene Bewertung.
 - Die Gastgeber:in bewertet sich nicht selbst, `host` wird bei ihr mit `invalid-input` abgelehnt.
 - Einzelbewertungen bleiben anonym, angezeigt werden nur Durchschnitte.
 
 ## Verspätung melden (Story 6)
+
+Stand: Entwurf, Details bei Beginn der Story. Ob Verspätungen per Push gemeldet werden, ist
+offen (siehe Offene Punkte).
 
 > Als Spieler:in will ich allen Gruppenmitgliedern schnell melden können, dass ich später komme.
 
@@ -899,6 +1027,9 @@ export function withdrawLateReport(sessionId: string): Promise<ActionResult<void
   `lateReportCount` in der Übersicht und im Kalender.
 
 ## Essen (Story 7 bis 9)
+
+Stand: Entwurf. Ob die optionalen Stories 7 bis 9 umgesetzt werden, entscheidet das Team
+zusammen mit der Frage nach Push (siehe Offene Punkte).
 
 > 7: Als Spieler:in will ich rechtzeitig erinnert werden, meine Essensrichtung zu wählen.
 > 8: Als Gastgeber:in will ich rechtzeitig die mehrheitliche Essensrichtung erfahren, um einen
@@ -1013,6 +1144,8 @@ sequenceDiagram
 
 ## Statistik der Spielorte (E2)
 
+Stand: Entwurf, Details bei Beginn der Story.
+
 > Als Spieler:in will ich eine Statistik sehen, wo die meisten Termine stattfanden.
 
 ```ts
@@ -1028,7 +1161,7 @@ export interface LocationStat {
 export function useLocationStats(filter?: { groupId?: string }): Loadable<LocationStat[]>;
 ```
 
-- Gezählt werden nur stattgefundene Termine: nicht abgesagt und `startsAt < jetzt`.
+- Gezählt werden nur bestätigte Termine (`status: 'completed'`).
 - Gleiche Adressen werden zusammengefasst, auch über Gruppen hinweg (ohne Groß- und
   Kleinschreibung und doppelte Leerzeichen). `label` ist der zuletzt verwendete Kurzname.
 - Archivierte Orte zählen mit.
@@ -1066,6 +1199,7 @@ classDiagram
         username
         joinedAt
         role
+        willingToHost
     }
     class GroupInvite {
         code
@@ -1086,8 +1220,10 @@ classDiagram
         startsAt
         endsAt
         location
+        plannedHost
         host
         status
+        myParticipation
         lateReportCount
         warnings
     }
@@ -1109,6 +1245,7 @@ classDiagram
     class HostRotation {
         order
         nextHost
+        notWilling
         canEdit
     }
 
@@ -1130,6 +1267,7 @@ classDiagram
         session
         canEdit
         canChangeHost
+        canConfirm
         phase
     }
     class ProposalBoard {
@@ -1188,26 +1326,31 @@ classDiagram
 ## Annahmen
 
 Von Maikel festgelegt oder als Vorschlag gesetzt. Abweichungen bitte im Review anmerken.
+Schichtübergreifende Punkte gelten erst nach Zustimmung des Teams als Entscheidung.
 
-| Annahme                                                                 | Wo              |
-| ----------------------------------------------------------------------- | --------------- |
-| Termine anlegen, ändern und absagen nur durch die Gruppenleitung        | Kalender        |
-| Jedes Mitglied darf den Einladungscode teilen, nur die Leitung erneuert | Einladungen     |
-| Jedes Mitglied darf Orte anlegen, nur die Leitung ändert und archiviert | Orte            |
-| Letztes Mitglied tritt aus: Gruppe wird gelöscht                        | Gruppen         |
-| Eine Stimme je Person und Termin, Gleichstand: früherer Vorschlag       | Story 4         |
-| Bewertungen anonym, nur Durchschnitte sichtbar                          | Story 5         |
-| Zeitfenster laut Tabelle im Abschnitt "Ablauf eines Termins"            | Stories 3 bis 9 |
-| Lieferdienste als Stub, keine Bezahlung                                 | Story 9         |
-| Keine Push-Benachrichtigungen, nur Hinweise in der App                  | Story 6, 7      |
+| Annahme                                                                     | Wo              | Stand      |
+| --------------------------------------------------------------------------- | --------------- | ---------- |
+| Termine anlegen, ändern und absagen nur durch die Gruppenleitung            | Kalender        | abgestimmt |
+| Alle aktiven Mitglieder nehmen teil, persönliche Absage je Termin           | Teilnahme       | abgestimmt |
+| Austritt deaktiviert die Mitgliedschaft, Verlauf bleibt erhalten            | Gruppen         | abgestimmt |
+| Letztes Mitglied tritt aus: Gruppe wird gelöscht                            | Gruppen         | abgestimmt |
+| Hosting freiwillig, nur bereite Mitglieder in der Rotation                  | Story 2         | abgestimmt |
+| Rotation als Warteschlange, Absage bringt die Person nach vorn, kein Tausch | Story 2         | Vorschlag  |
+| Gastgeber:in bestätigt Termin und Anwesende, nur Anwesende bewerten         | Abschluss       | Vorschlag  |
+| Jedes Mitglied darf den Einladungscode teilen, nur die Leitung erneuert     | Einladungen     | Vorschlag  |
+| Jedes Mitglied darf Orte anlegen, nur die Leitung ändert und archiviert     | Orte            | Vorschlag  |
+| Eine Stimme je Person und Termin, Gleichstand: früherer Vorschlag           | Story 4         | Entwurf    |
+| Bewertungen anonym, nur Durchschnitte sichtbar                              | Story 5         | Entwurf    |
+| Zeitfenster laut Tabelle im Abschnitt "Ablauf eines Termins"                | Stories 3 bis 9 | Entwurf    |
+| Lieferdienste als Stub, keine Bezahlung                                     | Story 9         | Entwurf    |
 
 ## Offene Punkte
 
-| Thema                        | Frage                                                                                                           | Wer           |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------- |
-| Direkter Link in die App     | Soll der geteilte Text einen Link enthalten, der die App mit Code öffnet? Braucht ein URL-Schema in `app.json`. | Karin         |
-| Alten Stand beim Neuladen    | Soll `reload()` den alten Stand bis zum Ergebnis zeigen (`refreshing`)?                                         | Karin, Maikel |
-| Kampagne vs. One-Shot        | Gruppen mit fester Kampagne brauchen evtl. keine Abstimmung. Gruppentyp einführen?                              | Team          |
-| Spielleitung (DM)            | Eigenes Rollenfeld für die Person, die das Spiel leitet, unabhängig von der Gastgeber:in?                       | Team          |
-| Freiwillige Leitungsübergabe | Übergabe per Anfrage und Zustimmung                                                                             | später        |
-| Push-Benachrichtigungen      | Erst nach den Pflicht-Stories                                                                                   | später        |
+| Thema                        | Frage                                                                                                                                                  | Wer    |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------ |
+| Push oder Stories 7 bis 9    | Push (z. B. für Verspätungen, Story 6) oder die optionalen Essens-Stories? Grober Aufwandsvergleich im Entscheidungslog (E-018), Entscheidung im Team. | Team   |
+| Absage zurücknehmen          | Soll man eine persönliche Absage rückgängig machen können? Braucht eine Model-Funktion.                                                                | Team   |
+| Kampagne vs. One-Shot        | Gruppen mit fester Kampagne brauchen evtl. keine Abstimmung. Gruppentyp einführen?                                                                     | Team   |
+| Spielleitung (DM)            | Eigenes Rollenfeld für die Person, die das Spiel leitet, unabhängig von der Gastgeber:in?                                                              | Team   |
+| Direkter Link in die App     | Zunächst nicht, der Code wird von Hand eingegeben (Karin, Review PR #4). Später möglich, braucht ein URL-Schema in `app.json`.                         | später |
+| Freiwillige Leitungsübergabe | Übergabe per Anfrage und Zustimmung                                                                                                                    | später |
