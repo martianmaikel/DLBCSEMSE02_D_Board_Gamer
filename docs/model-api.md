@@ -281,10 +281,22 @@ Die Model-Funktionen werfen Fehler; der Controller behandelt sie.
 | ------- | ---------------------------------------------------------------- |
 | `42501` | Anmeldung oder Berechtigung fehlt.                               |
 | `22023` | Ungültige Eingabe oder für diese Operation unzulässiger Zustand. |
-| `PT409` | Ein erwarteter Zustandswert ist veraltet.                        |
+| `PT409` | Konflikt mit dem aktuellen Datenbankzustand.                     |
 | `23503` | Fremdschlüssel verletzt.                                         |
 | `23505` | Eindeutigkeit verletzt.                                          |
 | `23514` | CHECK-Bedingung verletzt.                                        |
+
+`saveHostPositions`, `createSession` und `updateSession` prüfen die
+Berechtigung, bevor sie die referenzierten Mitgliedschaften für geplante
+Hosts und Positionsänderungen prüfen:
+
+- `22023`: Die Mitgliedschaft existiert nicht oder gehört zu einer anderen Gruppe.
+- `PT409`: Die Mitgliedschaft gehört zur Gruppe, ist aber inaktiv oder nicht
+  zum Hosting bereit. Veraltete erwartete Positionen oder Session-Daten
+  führen ebenfalls zu `PT409`.
+- `42501`: Anmeldung oder Berechtigung fehlt.
+
+Ein Fehler verwirft alle Änderungen des Aufrufs an Positionen, Session und Ort.
 
 Eine fehlende Dauer wird bereits vom TypeScript-Eingabetyp ausgeschlossen.
 Direkte RPC-Aufrufe mit `NULL` oder ganzzahligen Werten außerhalb des Bereichs

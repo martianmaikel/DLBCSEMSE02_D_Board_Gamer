@@ -177,6 +177,6 @@ describe('US2 hosting order with local Supabase', () => {
           newPosition: 2,
         },
       ]),
-    ).rejects.toMatchObject({ code: '42501' });
+    ).rejects.toMatchObject({ code: 'PT409' });
   });
 });

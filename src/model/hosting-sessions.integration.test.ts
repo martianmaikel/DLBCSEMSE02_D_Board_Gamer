@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import {
   cancelSession,
   confirmSession,
@@ -5,10 +7,12 @@ import {
   designateActualHost,
   getActiveMembersForGroup,
   getSessionsForGroup,
+  leaveGroup,
   saveHostPositions,
   setHostingWillingness,
   signIn,
   updateSession,
+  type CreateSessionInput,
 } from './index';
 
 import { createUs2Fixtures, type TestAccount } from './test-support/us2-fixtures';
@@ -23,7 +27,7 @@ jest.mock('./supabase', () => {
   return createLocalSupabaseMock();
 });
 
-const { setup, cleanup, createHostingGroup } = createUs2Fixtures();
+const { setup, cleanup, createHostingGroup, createOwnedGroup } = createUs2Fixtures();
 
 let owner: TestAccount;
 let member: TestAccount;
@@ -159,6 +163,116 @@ describe('US2 hosting sessions with local Supabase', () => {
     expect(stored).toHaveLength(2);
     expect(stored.find((session) => session.id === updated.id)).toMatchObject(updated);
     expect(stored.find((session) => session.id === second.id)).toMatchObject(second);
+  });
+
+  it.each([
+    ['unknown membership', '22023'],
+    ['foreign membership', '22023'],
+    ['inactive member', 'PT409'],
+    ['member who turned off hosting', 'PT409'],
+    ['caller without administrator rights', '42501'],
+    ['unauthenticated caller', '42501'],
+  ])('rejects host changes for %s (%s) atomically', async (scenario, code) => {
+    const { group, ownerMembershipId, memberMembershipId } = await createHostingGroup();
+    const session = await createSession({
+      groupId: group.id,
+      plannedHostMembershipId: ownerMembershipId,
+      startsAt: '2030-07-01T18:00:00Z',
+      durationMinutes: 120,
+      location: { kind: 'new', address: 'US2 original location' },
+    });
+
+    // Build the proposed order from the administrator's read, before any member changes it.
+    const hostingOrder = await getActiveMembersForGroup(group.id);
+    const memberSnapshot = hostingOrder.find((membership) => membership.id === memberMembershipId);
+    if (!memberSnapshot) {
+      throw new Error('Expected to read the member in the hosting order');
+    }
+    expect(memberSnapshot).toMatchObject({ willing_to_host: true, host_position: 2 });
+
+    let targetMembershipId: string = randomUUID();
+    switch (scenario) {
+      case 'foreign membership': {
+        const { creator } = await createOwnedGroup();
+        await setHostingWillingness({
+          groupId: creator.group_id,
+          expectedWillingness: false,
+          newWillingness: true,
+        });
+        targetMembershipId = creator.id;
+        break;
+      }
+      case 'inactive member':
+        await signIn(member.email, member.password);
+        await leaveGroup({
+          groupId: group.id,
+          expectedJoinedAt: memberSnapshot.joined_at,
+          expectedAdminMembershipId: ownerMembershipId,
+          successorMembershipId: null,
+        });
+        await signIn(owner.email, owner.password);
+        targetMembershipId = memberMembershipId;
+        break;
+      case 'member who turned off hosting':
+        await signIn(member.email, member.password);
+        await setHostingWillingness({
+          groupId: group.id,
+          expectedWillingness: true,
+          newWillingness: false,
+        });
+        await signIn(owner.email, owner.password);
+        targetMembershipId = memberMembershipId;
+        break;
+    }
+
+    const positionsBefore = await getActiveMembersForGroup(group.id);
+    if (scenario === 'caller without administrator rights') {
+      await signIn(member.email, member.password);
+    }
+    if (scenario === 'unauthenticated caller') {
+      const { error } = await supabase.auth.signOut();
+      expect(error).toBeNull();
+    }
+
+    const input = {
+      groupId: group.id,
+      plannedHostMembershipId: targetMembershipId,
+      startsAt: '2030-07-02T18:00:00Z',
+      durationMinutes: 180,
+      location: { kind: 'new', address: 'US2 rejected location' },
+      positionChanges: [{ membershipId: ownerMembershipId, expectedPosition: 1, newPosition: 4 }],
+    } satisfies CreateSessionInput;
+
+    await expect(createSession(input)).rejects.toMatchObject({ code });
+    await expect(updateSession({ ...input, expectedSession: session })).rejects.toMatchObject({
+      code,
+    });
+
+    const positionChanges = [
+      ...input.positionChanges,
+      {
+        membershipId: targetMembershipId,
+        expectedPosition: memberSnapshot.host_position,
+        newPosition: 5,
+      },
+    ];
+    await expect(saveHostPositions(group.id, positionChanges)).rejects.toMatchObject({ code });
+
+    // A valid planned host lets the session/location write reach the coupled position save.
+    const coupled = { ...input, plannedHostMembershipId: ownerMembershipId, positionChanges };
+    await expect(createSession(coupled)).rejects.toMatchObject({ code });
+    await expect(updateSession({ ...coupled, expectedSession: session })).rejects.toMatchObject({
+      code,
+    });
+
+    await signIn(owner.email, owner.password);
+    await expect(getSessionsForGroup(group.id)).resolves.toEqual([
+      { ...session, location: expect.objectContaining({ id: session.location_id }) },
+    ]);
+    await expect(getActiveMembersForGroup(group.id)).resolves.toEqual(positionsBefore);
+    const locations = await supabase.from('locations').select('id').eq('group_id', group.id);
+    expect(locations.error).toBeNull();
+    expect(locations.data).toEqual([{ id: session.location_id }]);
   });
 
   it('rolls back the session, new location and positions when a coupled save fails', async () => {
