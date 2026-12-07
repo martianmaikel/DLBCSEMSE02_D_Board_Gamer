@@ -281,32 +281,70 @@ Die Model-Funktionen werfen Fehler; der Controller behandelt sie.
 | ------- | ---------------------------------------------------------------- |
 | `42501` | Anmeldung oder Berechtigung fehlt.                               |
 | `22023` | Ungültige Eingabe oder für diese Operation unzulässiger Zustand. |
+| `22P02` | Wert kann nicht in den erwarteten SQL-Typ umgewandelt werden.    |
 | `PT409` | Konflikt mit dem aktuellen Datenbankzustand.                     |
 | `23503` | Fremdschlüssel verletzt.                                         |
 | `23505` | Eindeutigkeit verletzt.                                          |
 | `23514` | CHECK-Bedingung verletzt.                                        |
 
-`saveHostPositions`, `createSession` und `updateSession` prüfen die
-Berechtigung, bevor sie die referenzierten Mitgliedschaften für geplante
-Hosts und Positionsänderungen prüfen:
+### Stabile Hints für `22023`
 
-- `22023`: Die Mitgliedschaft existiert nicht oder gehört zu einer anderen Gruppe.
-- `PT409`: Die Mitgliedschaft gehört zur Gruppe, ist aber inaktiv oder nicht
-  zum Hosting bereit. Veraltete erwartete Positionen oder Session-Daten
-  führen ebenfalls zu `PT409`.
-- `42501`: Anmeldung oder Berechtigung fehlt.
+Explizit ausgelöste `22023`-Fehler enthalten einen stabilen PostgreSQL-Hint.
+PostgREST liefert ihn im Feld `hint`. Zur Zuordnung `code` und `hint` verwenden;
+`message` ist für Menschen bestimmt.
+
+| Code    | Hint                              | Ursache und betroffene Operationen                                                                                                 |
+| ------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `22023` | `group_name_empty`                | `createGroup`: Gruppenname fehlt oder ist nach Normalisierung leer.                                                                |
+| `22023` | `hosting_willingness_required`    | `setHostingWillingness`: Neuer oder erwarteter Wert ist `NULL`.                                                                    |
+| `22023` | `position_changes_not_array`      | `saveHostPositions`, `createSession`, `updateSession`, `cancelSession`: Positionsänderungen sind kein JSON-Array.                  |
+| `22023` | `position_changes_empty`          | `saveHostPositions`: Die Änderungsliste ist leer.                                                                                  |
+| `22023` | `position_change_invalid`         | Positionsspeicherung: Ein Eintrag ist kein JSON-Objekt, enthält nicht alle Pflichtfelder oder hat einen unzulässigen JSON-Feldtyp. |
+| `22023` | `position_membership_ids_invalid` | Positionsspeicherung: Eingelesene Mitgliedschafts-IDs sind nicht eindeutig oder `NULL`.                                            |
+| `22023` | `host_position_invalid`           | Positionsspeicherung: Eine erwartete oder neue Position ist kleiner als 1.                                                         |
+| `22023` | `membership_foreign`              | Positionsspeicherung oder geplanter Host bei `createSession`/`updateSession`: Mitgliedschaft unbekannt oder aus anderer Gruppe.    |
+| `22023` | `target_user_required`            | `admitGroupMember`: Die Nutzer-ID ist `NULL`.                                                                                      |
+| `22023` | `expected_membership_not_object`  | `admitGroupMember`: Erwarteter Mitgliedschaftszustand ist weder ein JSON-Objekt noch `null`.                                       |
+| `22023` | `expected_membership_incomplete`  | `admitGroupMember`: Im erwarteten Mitgliedschaftszustand fehlen Pflichtfelder.                                                     |
+| `22023` | `expected_joined_at_required`     | `leave_group` (RPC): Erwarteter Beitrittszeitpunkt ist `NULL`.                                                                     |
+| `22023` | `successor_required`              | `leaveGroup`: Der austretende Administrator hat keinen Nachfolger angegeben, obwohl aktive Mitglieder bleiben.                     |
+| `22023` | `successor_invalid`               | `leaveGroup`: Der angegebene Nachfolger ist keine andere aktive Mitgliedschaft derselben Gruppe.                                   |
+| `22023` | `session_start_required`          | `createSession`, `updateSession`: Startzeitpunkt ist `NULL`.                                                                       |
+| `22023` | `session_duration_invalid`        | `createSession`, `updateSession`: Dauer ist `NULL` oder liegt außerhalb von 30 bis 1440 Minuten.                                   |
+| `22023` | `location_selection_invalid`      | `createSession`, `updateSession`: Orts-ID und neue Adresse wurden beide oder gar nicht angegeben.                                  |
+| `22023` | `location_foreign`                | `createSession`, `updateSession`: Orts-ID unbekannt oder der Ort gehört zu einer anderen Gruppe.                                   |
+| `22023` | `location_address_empty`          | `createSession`, `updateSession`: Die neue Adresse ist nach Normalisierung leer.                                                   |
+| `22023` | `expected_session_not_object`     | `updateSession`, `cancelSession`, `designateActualHost`, `confirmSession`: Erwarteter Session-Zustand ist kein JSON-Objekt.        |
+| `22023` | `expected_session_incomplete`     | Dieselben vier Session-Operationen: Im erwarteten Zustand fehlen Pflichtfelder.                                                    |
+| `22023` | `session_not_scheduled`           | `updateSession`, `cancelSession`, `designateActualHost`, `confirmSession`, `optOutOfSession`: Status ist nicht `scheduled`.        |
+| `22023` | `actual_host_invalid`             | `designateActualHost`: Der angegebene tatsächliche Host ist keine aktive Mitgliedschaft derselben Gruppe.                          |
+| `22023` | `username_empty`                  | `saveOwnProfile` und Profil-Trigger bei der Registrierung: Benutzername fehlt oder ist nach Normalisierung leer.                   |
+
+Die Positionsspeicherung gilt auch für mitgespeicherte `positionChanges` bei
+Session-Erstellung, -Bearbeitung und -Stornierung. Die Berechtigung wird geprüft,
+bevor Mitgliedschaften für Positionsänderungen und geplante Hosts geprüft werden.
+Inaktive oder nicht hostingbereite Mitgliedschaften derselben Gruppe liefern bei
+diesen Prüfungen weiterhin `PT409`. Veraltete erwartete Positionen oder
+Session-Daten liefern ebenfalls `PT409`. Nach `PT409` aktuelle Daten neu laden
+und die beabsichtigte Änderung im Controller erneut prüfen oder berechnen.
 
 Ein Fehler verwirft alle Änderungen des Aufrufs an Positionen, Session und Ort.
 
-Eine fehlende Dauer wird bereits vom TypeScript-Eingabetyp ausgeschlossen.
-Direkte RPC-Aufrufe mit `NULL` oder ganzzahligen Werten außerhalb des Bereichs
-liefern `22023`. Nicht ganzzahlige Werte scheitern am SQL-Typ `integer`
-(`22P02`); bei fehlendem Pflichtargument findet PostgREST keine passende
-RPC-Signatur (`PGRST202`).
+Der Profil-Trigger legt `username_empty` auf Datenbankebene fest.
+`signUp` erhält weiterhin den oben beschriebenen Supabase-Auth-Fehler ohne
+diesen Hint.
 
-Nach `PT409` aktuelle Daten neu laden und die beabsichtigte Änderung im
-Controller erneut prüfen beziehungsweise berechnen. Dieselbe veraltete
-Änderung nicht blind wiederholen.
+### SQL-Typfehler
+
+Eine syntaktisch ungültige UUID oder ein nicht ganzzahliger Positionswert im
+JSON für `saveHostPositions` liefert `22P02`. Dasselbe gilt für solche
+`positionChanges` bei Session-Operationen und für nicht ganzzahlige
+Session-Dauern. Auch syntaktisch ungültige UUIDs in RPC-Argumenten oder
+JSON-Snapshots liefern diesen Code. PostgreSQL erzeugt diese Fehler bei der
+Typumwandlung; PostgREST liefert in diesen Fällen `hint: null`.
+
+Fehlt das Pflichtargument für die Dauer, findet PostgREST keine passende
+RPC-Signatur (`PGRST202`).
 
 Zusätzlich können Authentifizierungs-, Transport- und gewöhnliche
 Model-Fehler auftreten. Die Tabelle ist keine abschließende Fehlerliste.

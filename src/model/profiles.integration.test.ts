@@ -94,7 +94,10 @@ describe('Profiles and legacy accounts with local Supabase', () => {
     'rejects blank username %j at RPC and table boundaries',
     async (username) => {
       await signIn(accounts.owner.email, accounts.owner.password);
-      await expect(saveOwnProfile(username)).rejects.toMatchObject({ code: '22023' });
+      await expect(saveOwnProfile(username)).rejects.toMatchObject({
+        code: '22023',
+        hint: 'username_empty',
+      });
       const invalid = await fixtures.fixtureAdmin
         .from('profiles')
         .insert({ id: accounts.owner.id, username });
@@ -109,7 +112,7 @@ describe('Profiles and legacy accounts with local Supabase', () => {
       // @ts-expect-error Deliberately test the SQL boundary with a NULL username.
       profile_username: null,
     });
-    expect(missingName.error?.code).toBe('22023');
+    expect(missingName.error).toMatchObject({ code: '22023', hint: 'username_empty' });
     const nullColumn = await fixtures.fixtureAdmin.from('profiles').insert({
       id: accounts.owner.id,
       // @ts-expect-error Deliberately bypass the required database column type.

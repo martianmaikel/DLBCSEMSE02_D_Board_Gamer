@@ -14,6 +14,7 @@ import {
   createSession,
   getSessionsForGroup,
   cancelSession,
+  createGroup,
   saveOwnProfile,
   type LeaveGroupResult,
   type Membership,
@@ -84,6 +85,46 @@ describe('US2 memberships and access with local Supabase', () => {
     expect(Number.isNaN(Date.parse(creator.joined_at ?? ''))).toBe(false);
 
     await expect(getGroupsForUser(owner.id)).resolves.toEqual(expect.arrayContaining([group]));
+  });
+
+  it('distinguishes invalid group and membership inputs', async () => {
+    const { group, creator } = await createOwnedGroup();
+    await expect(createGroup('   ')).rejects.toMatchObject({
+      code: '22023',
+      hint: 'group_name_empty',
+    });
+
+    const missingUser = await supabase.rpc('admit_group_member', {
+      target_group_id: group.id,
+      // @ts-expect-error Deliberately pass NULL for the required user ID.
+      target_user_id: null,
+    });
+    expect(missingUser.error).toMatchObject({ code: '22023', hint: 'target_user_required' });
+
+    const invalidSnapshots = [
+      { snapshot: [], hint: 'expected_membership_not_object' },
+      { snapshot: { id: creator.id }, hint: 'expected_membership_incomplete' },
+    ];
+    for (const { snapshot, hint } of invalidSnapshots) {
+      const { error } = await supabase.rpc('admit_group_member', {
+        target_group_id: group.id,
+        target_user_id: member.id,
+        expected_membership: snapshot,
+      });
+      expect(error).toMatchObject({ code: '22023', hint });
+    }
+
+    const missingJoinTime = await supabase.rpc('leave_group', {
+      target_group_id: group.id,
+      expected_admin_id: creator.id,
+      // @ts-expect-error Deliberately pass NULL for the required join timestamp.
+      expected_joined_at: null,
+    });
+    expect(missingJoinTime.error).toMatchObject({
+      code: '22023',
+      hint: 'expected_joined_at_required',
+    });
+    await expect(getActiveMembersForGroup(group.id)).resolves.toEqual([creator]);
   });
 
   it('allows ordinary members to read group memberships and blocks outsiders', async () => {
@@ -437,9 +478,14 @@ describe('US2 memberships and access with local Supabase', () => {
 
     const membershipsBefore = await getMembersForGroupIncludingInactive(group.id);
 
-    const invalidSuccessors = [null, ownerMembershipId, otherMembershipId, foreignMembership.id];
+    const invalidSuccessors = [
+      { successorMembershipId: null, hint: 'successor_required' },
+      { successorMembershipId: ownerMembershipId, hint: 'successor_invalid' },
+      { successorMembershipId: otherMembershipId, hint: 'successor_invalid' },
+      { successorMembershipId: foreignMembership.id, hint: 'successor_invalid' },
+    ];
 
-    for (const successorMembershipId of invalidSuccessors) {
+    for (const { successorMembershipId, hint } of invalidSuccessors) {
       await expect(
         leaveGroup({
           groupId: group.id,
@@ -447,7 +493,7 @@ describe('US2 memberships and access with local Supabase', () => {
           expectedAdminMembershipId: ownerMembershipId,
           successorMembershipId,
         }),
-      ).rejects.toMatchObject({ code: '22023' });
+      ).rejects.toMatchObject({ code: '22023', hint });
 
       await expect(getGroupsForUser(owner.id)).resolves.toContainEqual(group);
 

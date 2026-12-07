@@ -224,7 +224,10 @@ describe('personal session participation with local Supabase', () => {
         }
         const updated =
           status === 'cancelled' ? await cancelSession(session) : await confirmSession(session);
-        await expect(optOutOfSession(session.id)).rejects.toMatchObject({ code: '22023' });
+        await expect(optOutOfSession(session.id)).rejects.toMatchObject({
+          code: '22023',
+          hint: 'session_not_scheduled',
+        });
         expect(await storedOptOuts(session.id)).toHaveLength(previouslyOptedOut ? 1 : 0);
         const stored = await fixtureAdmin
           .from('sessions')

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import type { Json } from './database.types';
 import {
   cancelSession,
   confirmSession,
@@ -166,13 +167,13 @@ describe('US2 hosting sessions with local Supabase', () => {
   });
 
   it.each([
-    ['unknown membership', '22023'],
-    ['foreign membership', '22023'],
-    ['inactive member', 'PT409'],
-    ['member who turned off hosting', 'PT409'],
-    ['caller without administrator rights', '42501'],
-    ['unauthenticated caller', '42501'],
-  ])('rejects host changes for %s (%s) atomically', async (scenario, code) => {
+    ['unknown membership', '22023', 'membership_foreign'],
+    ['foreign membership', '22023', 'membership_foreign'],
+    ['inactive member', 'PT409', null],
+    ['member who turned off hosting', 'PT409', null],
+    ['caller without administrator rights', '42501', null],
+    ['unauthenticated caller', '42501', null],
+  ])('rejects host changes for %s (%s) atomically', async (scenario, code, hint) => {
     const { group, ownerMembershipId, memberMembershipId } = await createHostingGroup();
     const session = await createSession({
       groupId: group.id,
@@ -243,10 +244,11 @@ describe('US2 hosting sessions with local Supabase', () => {
       positionChanges: [{ membershipId: ownerMembershipId, expectedPosition: 1, newPosition: 4 }],
     } satisfies CreateSessionInput;
 
-    await expect(createSession(input)).rejects.toMatchObject({ code });
-    await expect(updateSession({ ...input, expectedSession: session })).rejects.toMatchObject({
-      code,
-    });
+    const expectedError = { code, hint };
+    await expect(createSession(input)).rejects.toMatchObject(expectedError);
+    await expect(updateSession({ ...input, expectedSession: session })).rejects.toMatchObject(
+      expectedError,
+    );
 
     const positionChanges = [
       ...input.positionChanges,
@@ -256,14 +258,14 @@ describe('US2 hosting sessions with local Supabase', () => {
         newPosition: 5,
       },
     ];
-    await expect(saveHostPositions(group.id, positionChanges)).rejects.toMatchObject({ code });
+    await expect(saveHostPositions(group.id, positionChanges)).rejects.toMatchObject(expectedError);
 
     // A valid planned host lets the session/location write reach the coupled position save.
     const coupled = { ...input, plannedHostMembershipId: ownerMembershipId, positionChanges };
-    await expect(createSession(coupled)).rejects.toMatchObject({ code });
-    await expect(updateSession({ ...coupled, expectedSession: session })).rejects.toMatchObject({
-      code,
-    });
+    await expect(createSession(coupled)).rejects.toMatchObject(expectedError);
+    await expect(updateSession({ ...coupled, expectedSession: session })).rejects.toMatchObject(
+      expectedError,
+    );
 
     await signIn(owner.email, owner.password);
     await expect(getSessionsForGroup(group.id)).resolves.toEqual([
@@ -273,6 +275,78 @@ describe('US2 hosting sessions with local Supabase', () => {
     const locations = await supabase.from('locations').select('id').eq('group_id', group.id);
     expect(locations.error).toBeNull();
     expect(locations.data).toEqual([{ id: session.location_id }]);
+  });
+
+  it('distinguishes invalid session inputs on create and update', async () => {
+    const foreign = await createHostingGroup();
+    const foreignSession = await createSession({
+      groupId: foreign.group.id,
+      plannedHostMembershipId: foreign.ownerMembershipId,
+      startsAt: '2030-07-01T18:00:00Z',
+      durationMinutes: 120,
+      location: { kind: 'new', address: 'Foreign location' },
+    });
+    const { group, ownerMembershipId } = await createHostingGroup();
+    const session = await createSession({
+      groupId: group.id,
+      plannedHostMembershipId: ownerMembershipId,
+      startsAt: foreignSession.starts_at,
+      durationMinutes: 120,
+      location: { kind: 'new', address: 'Original location' },
+    });
+    const validArgs = {
+      planned_host_id: ownerMembershipId,
+      session_starts_at: session.starts_at,
+      session_duration_minutes: 120,
+      session_location_id: session.location_id,
+    };
+
+    const cases: {
+      overrides: Partial<
+        typeof validArgs & { new_location_address: string; position_changes: Json }
+      >;
+      hint: string;
+    }[] = [
+      // @ts-expect-error Deliberately pass NULL for the required start timestamp.
+      { overrides: { session_starts_at: null }, hint: 'session_start_required' },
+      {
+        overrides: { new_location_address: 'Second selection' },
+        hint: 'location_selection_invalid',
+      },
+      { overrides: { session_location_id: foreignSession.location_id }, hint: 'location_foreign' },
+      { overrides: { session_location_id: randomUUID() }, hint: 'location_foreign' },
+      {
+        overrides: { session_location_id: undefined, new_location_address: '   ' },
+        hint: 'location_address_empty',
+      },
+      { overrides: { position_changes: {} }, hint: 'position_changes_not_array' },
+    ];
+
+    for (const { overrides, hint } of cases) {
+      const args = { ...validArgs, ...overrides };
+      const creation = await supabase.rpc('create_session', { ...args, target_group_id: group.id });
+      expect(creation.error).toMatchObject({ code: '22023', hint });
+      const update = await supabase.rpc('update_session', {
+        ...args,
+        target_session_id: session.id,
+        expected_session: session,
+      });
+      expect(update.error).toMatchObject({ code: '22023', hint });
+    }
+
+    const cancellation = await supabase.rpc('cancel_session', {
+      target_session_id: session.id,
+      expected_session: session,
+      position_changes: {},
+    });
+    expect(cancellation.error).toMatchObject({ code: '22023', hint: 'position_changes_not_array' });
+    await expect(designateActualHost(session, foreign.ownerMembershipId)).rejects.toMatchObject({
+      code: '22023',
+      hint: 'actual_host_invalid',
+    });
+    await expect(getSessionsForGroup(group.id)).resolves.toEqual([
+      { ...session, location: expect.objectContaining({ id: session.location_id }) },
+    ]);
   });
 
   it('rolls back the session, new location and positions when a coupled save fails', async () => {
@@ -382,6 +456,7 @@ describe('US2 hosting sessions with local Supabase', () => {
 
     await expect(confirmSession(cancelled)).rejects.toMatchObject({
       code: '22023',
+      hint: 'session_not_scheduled',
     });
 
     await expect(
@@ -392,7 +467,7 @@ describe('US2 hosting sessions with local Supabase', () => {
         durationMinutes: 120,
         location: { kind: 'existing', locationId: cancelled.location_id },
       }),
-    ).rejects.toMatchObject({ code: '22023' });
+    ).rejects.toMatchObject({ code: '22023', hint: 'session_not_scheduled' });
   });
 
   it('allows only the planned host to confirm when no actual host is designated', async () => {
@@ -437,12 +512,18 @@ describe('US2 hosting sessions with local Supabase', () => {
 
     await expect(confirmSession(completed)).rejects.toMatchObject({
       code: '22023',
+      hint: 'session_not_scheduled',
     });
 
     await signIn(owner.email, owner.password);
 
     await expect(cancelSession(completed)).rejects.toMatchObject({
       code: '22023',
+      hint: 'session_not_scheduled',
+    });
+    await expect(designateActualHost(completed, memberMembershipId)).rejects.toMatchObject({
+      code: '22023',
+      hint: 'session_not_scheduled',
     });
 
     await expect(
@@ -453,7 +534,7 @@ describe('US2 hosting sessions with local Supabase', () => {
         durationMinutes: 120,
         location: { kind: 'existing', locationId: completed.location_id },
       }),
-    ).rejects.toMatchObject({ code: '22023' });
+    ).rejects.toMatchObject({ code: '22023', hint: 'session_not_scheduled' });
   });
 
   it('reserves confirmation for the designated actual host and preserves the planned host', async () => {

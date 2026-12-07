@@ -8,6 +8,8 @@ import {
   signIn,
 } from './index';
 
+import type { Json } from './database.types';
+import { supabase } from './supabase';
 import { createUs2Fixtures, type TestAccount } from './test-support/us2-fixtures';
 
 jest.mock('./supabase', () => {
@@ -61,6 +63,46 @@ describe('US2 hosting order with local Supabase', () => {
       [ownerMembershipId, 2],
       [otherMembershipId, 3],
     ]);
+  });
+
+  it('distinguishes position validation errors from PostgreSQL type conversion errors', async () => {
+    const { group, ownerMembershipId } = await createHostingGroup();
+    const before = await getActiveMembersForGroup(group.id);
+    const change = { membership_id: ownerMembershipId, expected_position: 1, new_position: 4 };
+    const cases: { changes: Json; code: string; hint: string | null }[] = [
+      { changes: {}, code: '22023', hint: 'position_changes_not_array' },
+      { changes: [], code: '22023', hint: 'position_changes_empty' },
+      {
+        changes: [{ membership_id: ownerMembershipId }],
+        code: '22023',
+        hint: 'position_change_invalid',
+      },
+      { changes: [change, change], code: '22023', hint: 'position_membership_ids_invalid' },
+      { changes: [{ ...change, new_position: 0 }], code: '22023', hint: 'host_position_invalid' },
+      { changes: [{ ...change, membership_id: 'invalid-uuid' }], code: '22P02', hint: null },
+      { changes: [{ ...change, new_position: 1.5 }], code: '22P02', hint: null },
+    ];
+
+    for (const { changes, code, hint } of cases) {
+      const { error } = await supabase.rpc('save_host_positions', {
+        target_group_id: group.id,
+        position_changes: changes,
+      });
+      expect(error).toMatchObject({ code, hint });
+    }
+
+    await expect(getActiveMembersForGroup(group.id)).resolves.toEqual(before);
+  });
+
+  it('returns a hint for missing hosting willingness at the RPC boundary', async () => {
+    const { group } = await createHostingGroup();
+    const { error } = await supabase.rpc('set_hosting_willingness', {
+      target_group_id: group.id,
+      expected_willingness: true,
+      // @ts-expect-error Deliberately pass NULL for the required boolean.
+      new_willingness: null,
+    });
+    expect(error).toMatchObject({ code: '22023', hint: 'hosting_willingness_required' });
   });
 
   it('rolls back every position change when the final order is invalid', async () => {

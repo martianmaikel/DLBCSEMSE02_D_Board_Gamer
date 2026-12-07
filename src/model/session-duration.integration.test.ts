@@ -62,12 +62,12 @@ describe('Session duration with local Supabase', () => {
   });
 
   it.each([
-    [-1, '22023'],
-    [0, '22023'],
-    [29, '22023'],
-    [1441, '22023'],
-    [30.5, '22P02'],
-  ])('rejects duration %s on creation and editing without side effects', async (duration, code) => {
+    [-1, '22023', 'session_duration_invalid'],
+    [0, '22023', 'session_duration_invalid'],
+    [29, '22023', 'session_duration_invalid'],
+    [1441, '22023', 'session_duration_invalid'],
+    [30.5, '22P02', null],
+  ])('rejects duration %s without side effects', async (duration, code, hint) => {
     const { group, ownerMembershipId } = await createHostingGroup();
     const input = {
       groupId: group.id,
@@ -77,14 +77,14 @@ describe('Session duration with local Supabase', () => {
       location: { kind: 'new' as const, address: 'Invalid duration' },
     };
 
-    await expect(createSession(input)).rejects.toMatchObject({ code });
+    await expect(createSession(input)).rejects.toMatchObject({ code, hint });
     await expect(getSessionsForGroup(group.id)).resolves.toEqual([]);
     const locations = await supabase.from('locations').select('id').eq('group_id', group.id);
     expect(locations.error).toBeNull();
     expect(locations.data).toEqual([]);
 
     const session = await createSession({ ...input, durationMinutes: 120 });
-    await expect(updateSession(editInput(session, duration))).rejects.toMatchObject({ code });
+    await expect(updateSession(editInput(session, duration))).rejects.toMatchObject({ code, hint });
     const stored = await getSessionsForGroup(group.id);
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject(session);
@@ -100,7 +100,7 @@ describe('Session duration with local Supabase', () => {
       session_duration_minutes: null,
       new_location_address: 'NULL duration',
     });
-    expect(creation.error?.code).toBe('22023');
+    expect(creation.error).toMatchObject({ code: '22023', hint: 'session_duration_invalid' });
     await expect(getSessionsForGroup(group.id)).resolves.toEqual([]);
 
     const session = await createSession({
@@ -119,7 +119,7 @@ describe('Session duration with local Supabase', () => {
       session_duration_minutes: null,
       session_location_id: session.location_id,
     });
-    expect(update.error?.code).toBe('22023');
+    expect(update.error).toMatchObject({ code: '22023', hint: 'session_duration_invalid' });
     expect((await getSessionsForGroup(group.id))[0]).toMatchObject(session);
   });
 
@@ -203,7 +203,7 @@ describe('Session duration with local Supabase', () => {
     },
   );
 
-  it('requires the duration key in an expected snapshot', async () => {
+  it('requires an object with the duration key in an expected snapshot', async () => {
     const { group, ownerMembershipId } = await createHostingGroup();
     const session = await createSession({
       groupId: group.id,
@@ -222,7 +222,12 @@ describe('Session duration with local Supabase', () => {
         status: session.status,
       },
     });
-    expect(result.error?.code).toBe('22023');
+    expect(result.error).toMatchObject({ code: '22023', hint: 'expected_session_incomplete' });
+    const nonObject = await supabase.rpc('cancel_session', {
+      target_session_id: session.id,
+      expected_session: [],
+    });
+    expect(nonObject.error).toMatchObject({ code: '22023', hint: 'expected_session_not_object' });
     expect((await getSessionsForGroup(group.id))[0]).toMatchObject(session);
   });
 
