@@ -1,4 +1,6 @@
 // Public Model API for the Controller.
+export { ModelError } from './model-error';
+
 export { signIn, signUp } from './auth';
 export type { AuthUser, SignUpInput, SignUpResult } from './auth';
 

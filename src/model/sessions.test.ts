@@ -79,7 +79,10 @@ describe('getSessionsForGroup', () => {
       error,
     });
 
-    await expect(getSessionsForGroup('group-1')).rejects.toBe(error);
+    await expect(getSessionsForGroup('group-1')).rejects.toMatchObject({
+      code: 'request_failed',
+      cause: error,
+    });
   });
 });
 
@@ -115,16 +118,17 @@ describe('personal session participation', () => {
       const error = { code: '42501', message: 'Active group membership required' };
       mockRpc.mockResolvedValue({ data: null, error });
 
-      await expect(operation('session-1')).rejects.toBe(error);
+      await expect(operation('session-1')).rejects.toMatchObject({ ...error, cause: error });
     },
   );
 
   it('rejects a missing participant result rather than treating it as an empty list', async () => {
     mockRpc.mockResolvedValue({ data: null, error: null });
 
-    await expect(getSessionParticipants('session-1')).rejects.toThrow(
-      'Session participants returned no data',
-    );
+    await expect(getSessionParticipants('session-1')).rejects.toMatchObject({
+      code: 'unexpected_response',
+      message: 'Session participants returned no data',
+    });
   });
 });
 

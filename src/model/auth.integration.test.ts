@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { getOwnProfile, signUp, type SignUpInput } from './index';
+import { getOwnProfile, ModelError, signIn, signUp, type SignUpInput } from './index';
 import { supabase } from './supabase';
 import { createUs2Fixtures } from './test-support/us2-fixtures';
 
@@ -88,15 +88,18 @@ describe('Registration with local Supabase', () => {
   });
 
   it.each(['', '   ', '\t\n\r'])(
-    'rejects blank username %j without partial data',
+    'preserves the SQLSTATE and hint for blank username %j',
     async (username) => {
       const input = registrationInput();
       const before = await readRegistrationState();
 
-      await expect(signUp({ ...input, username })).rejects.toMatchObject({
-        name: 'AuthRetryableFetchError',
-        status: 500,
-        message: 'Database error saving new user',
+      const registration = signUp({ ...input, username });
+      await expect(registration).rejects.toBeInstanceOf(ModelError);
+      await expect(registration).rejects.toMatchObject({
+        code: '22023',
+        hint: 'username_empty',
+        status: 400,
+        cause: { code: '22023', hint: 'username_empty' },
       });
 
       expect(await readRegistrationState()).toEqual(before);
@@ -124,19 +127,29 @@ describe('Registration with local Supabase', () => {
     },
   );
 
-  it('rejects a case-insensitive duplicate atomically and allows retrying the same email', async () => {
+  it('exposes only availability and reports a case-insensitive duplicate before registration', async () => {
     const firstInput = registrationInput();
     const first = await signUp(firstInput);
+    const candidateUsername = ` \t${firstInput.username.toUpperCase()}\n `;
+    const rpcArgs = { candidate_username: candidateUsername };
+    await expect(supabase.rpc('is_username_available', rpcArgs)).resolves.toMatchObject({
+      data: false,
+      error: null,
+    });
     await supabase.auth.signOut();
+    await expect(
+      fixtures.anonymousClient.rpc('is_username_available', rpcArgs),
+    ).resolves.toMatchObject({ data: false, error: null });
+    await expect(
+      fixtures.anonymousClient.from('profiles').select('*').eq('id', first.user.id),
+    ).resolves.toMatchObject({ data: null, error: { code: '42501' } });
+
     const secondInput = registrationInput();
     const before = await readRegistrationState();
 
-    await expect(
-      signUp({ ...secondInput, username: ` \t${firstInput.username.toUpperCase()}\n ` }),
-    ).rejects.toMatchObject({
-      name: 'AuthRetryableFetchError',
-      status: 500,
-      message: 'Database error saving new user',
+    await expect(signUp({ ...secondInput, username: candidateUsername })).rejects.toMatchObject({
+      name: 'ModelError',
+      code: 'username_taken',
     });
     expect(await readRegistrationState()).toEqual(before);
 
@@ -145,6 +158,70 @@ describe('Registration with local Supabase', () => {
     await expect(getOwnProfile()).resolves.toEqual({
       id: second.user.id,
       username: secondInput.username,
+    });
+  });
+
+  it('rolls back a duplicate that is claimed after preflight and keeps the ambiguous Auth error', async () => {
+    const winner = registrationInput();
+    const loser = registrationInput();
+    loser.username = ` \t${winner.username.toUpperCase()}\n `;
+    const callAuth = supabase.auth.signUp.bind(supabase.auth);
+    const registration = jest
+      .spyOn(supabase.auth, 'signUp')
+      .mockImplementationOnce(async (input) => {
+        // The other registration gets the name after the loser's availability check.
+        const { error } = await fixtures.anonymousClient.auth.signUp({
+          email: winner.email,
+          password: winner.password,
+          options: { data: { username: winner.username } },
+        });
+        expect(error).toBeNull();
+        return callAuth(input);
+      });
+    const before = await readRegistrationState();
+
+    try {
+      await expect(signUp(loser)).rejects.toMatchObject({
+        name: 'ModelError',
+        code: 'auth_error',
+        status: 500,
+        cause: { name: 'AuthRetryableFetchError' },
+      });
+      expect(registration).toHaveBeenCalledTimes(1);
+    } finally {
+      registration.mockRestore();
+    }
+
+    const winnerAccount = (await listAccounts()).find((user) => user.email === winner.email);
+    expect(winnerAccount).toBeDefined();
+    const after = await readRegistrationState();
+    expect(after.userIds).toEqual([...before.userIds, winnerAccount?.id].sort());
+    expect(after.profiles).toHaveLength(before.profiles.length + 1);
+    expect(after.profiles).toEqual(
+      expect.arrayContaining([
+        ...before.profiles,
+        { id: winnerAccount?.id, username: winner.username },
+      ]),
+    );
+    await expect(signUp({ ...loser, username: `Retry-${randomUUID()}` })).resolves.toMatchObject({
+      user: { email: loser.email },
+    });
+  });
+
+  it('normalizes missing sessions and preserves the Auth code for invalid credentials', async () => {
+    await expect(getOwnProfile()).rejects.toMatchObject({
+      name: 'ModelError',
+      code: 'auth_error',
+      cause: { name: 'AuthSessionMissingError' },
+    });
+
+    const input = registrationInput();
+    const login = signIn(input.email, input.password);
+    await expect(login).rejects.toBeInstanceOf(ModelError);
+    await expect(login).rejects.toMatchObject({
+      code: 'invalid_credentials',
+      status: 400,
+      cause: { code: 'invalid_credentials' },
     });
   });
 });

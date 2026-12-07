@@ -1,6 +1,7 @@
 /// <reference types="jest" />
 
 import { getGroupsForUser, type Group } from './groups';
+import { ModelError } from './model-error';
 
 const mockEq = jest.fn();
 const mockSelect = jest.fn(() => ({ eq: mockEq }));
@@ -63,6 +64,51 @@ describe('getGroupsForUser', () => {
       error,
     });
 
-    await expect(getGroupsForUser('user-1')).rejects.toBe(error);
+    await expect(getGroupsForUser('user-1')).rejects.toMatchObject({
+      code: 'request_failed',
+      message: error.message,
+      cause: error,
+    });
+  });
+
+  it.each([undefined, { data: null, error: null, status: 200 }, { data: {}, error: null }])(
+    'rejects unexpected list response %j',
+    async (response) => {
+      mockEq.mockResolvedValueOnce(response);
+
+      const request = getGroupsForUser('user-1');
+      await expect(request).rejects.toBeInstanceOf(ModelError);
+      await expect(request).rejects.toMatchObject({
+        code: 'unexpected_response',
+        status: response && 'status' in response ? response.status : undefined,
+      });
+    },
+  );
+
+  it('uses the fallback code when PostgREST supplies an empty code', async () => {
+    const error = { code: '', message: 'TypeError: fetch failed', details: 'Network error' };
+    mockEq.mockResolvedValueOnce({ data: null, error, status: 0 });
+
+    await expect(getGroupsForUser('user-1')).rejects.toMatchObject({
+      code: 'request_failed',
+      message: error.message,
+      details: error.details,
+      status: 0,
+      cause: error,
+    });
+  });
+
+  it('preserves a PostgREST code, hint and the original diagnostic object', async () => {
+    const error = {
+      code: 'PGRST200',
+      message: 'Relationship not found',
+      hint: 'Check the referenced relationship',
+      details: 'PostgREST could not resolve the join',
+    };
+    mockEq.mockResolvedValueOnce({ data: null, error, status: 400 });
+
+    const request = getGroupsForUser('user-1');
+    await expect(request).rejects.toMatchObject({ ...error, status: 400 });
+    await expect(request).rejects.toHaveProperty('cause', error);
   });
 });

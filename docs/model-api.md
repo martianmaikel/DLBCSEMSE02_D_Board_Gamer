@@ -58,16 +58,31 @@ if (registration.requiresEmailConfirmation) {
 }
 ```
 
-Der Benutzername wird als `options.data.username` an Supabase Auth übergeben.
-Ein Trigger auf `auth.users` entfernt äußeren Leerraum und legt das Profil
-in derselben Datenbanktransaktion an. Fehlende, leere oder bereits belegte
-Benutzernamen verhindern die Kontoanlage, auch bei direkten Auth-Aufrufen.
-Schlägt die Profilanlage fehl, bleibt kein neues Konto ohne Profil zurück.
-Supabase reicht solche Datenbankfehler als Auth-Fehler weiter, nicht als
-SQL-Fehlercode `22023` oder `23505`. Lokal wirft das verwendete SDK einen
-`AuthRetryableFetchError` mit `status: 500`, der Meldung
-`Database error saving new user` und ohne `code`. Damit lassen sich fehlende
-und belegte Namen im Controller nicht anhand eines SQL-Fehlercodes unterscheiden.
+Vor dem Auth-Aufruf prüft `signUp` den Benutzernamen mit der RPC
+`is_username_available`. PostgreSQL entfernt äußeren Leerraum nach derselben
+Regel wie der Profil-Trigger und vergleicht `lower(username)` wie der eindeutige
+Index. Bei einem bereits belegten Namen wirft `signUp` den Code `username_taken`.
+Leere Namen liefern `22023` mit dem Hint `username_empty`.
+
+Die RPC ist für `anon` und `authenticated` ausführbar. Sie gibt für einen
+gültigen Namen nur `true` oder `false` zurück. Die Belegung eines geratenen
+Namens ist damit öffentlich prüfbar. Die RPC gibt keine Profilzeilen,
+Nutzer-IDs oder E-Mail-Adressen zurück. Die Tabellenrechte und RLS-Regeln
+bleiben bestehen.
+
+Anschließend übergibt `signUp` den Namen unverändert als `options.data.username`
+an Supabase Auth. Der Trigger auf `auth.users` normalisiert den Namen erneut
+und legt das Profil in derselben Transaktion an. Der eindeutige Index schützt
+auch direkte Auth-Aufrufe und gleichzeitige Registrierungen. Scheitert die
+Profilanlage, wird auch die Kontoanlage zurückgerollt.
+
+Die Verfügbarkeitsprüfung reserviert den Namen nicht. Wird er zwischen Prüfung
+und Profilanlage belegt, kann Supabase Auth einen allgemeinen Fehler liefern.
+Lokal ist das ein `AuthRetryableFetchError` mit HTTP-Status `500` ohne eigenen
+Code. `signUp` meldet dann `auth_error`. Es ordnet nur ein ausdrückliches
+`false` aus der Vorabprüfung als `username_taken` ein. Auch aus einem späteren
+Verfügbarkeitsergebnis ließe sich die Ursache eines Auth- oder Netzwerkfehlers
+nicht sicher ableiten.
 
 Die bestehenden Auth-Einstellungen entscheiden über die E-Mail-Bestätigung.
 Bei erforderlicher Bestätigung ist eine erfolgreiche Registrierung mit
@@ -275,7 +290,31 @@ gebuchte Hosts nicht automatisch neu zu.
 
 ## Fehlerbehandlung
 
-Die Model-Funktionen werfen Fehler; der Controller behandelt sie.
+Alle öffentlichen Model-Funktionen melden Fehler als `ModelError`, eine
+Unterklasse von `Error`. Der Controller importiert sie aus `@model` und
+entscheidet anhand von `code` und gegebenenfalls `hint`.
+
+| Feld      | Vertrag                                                                                           |
+| --------- | ------------------------------------------------------------------------------------------------- |
+| `code`    | String. Nichtleere PostgreSQL-, PostgREST- und Supabase-Auth-Codes werden unverändert übernommen. |
+| `message` | Diagnose für Menschen. Eine vorhandene Originalmeldung bleibt erhalten.                           |
+| `hint`    | Original-Hint oder `null`. Eigene Hints sind in dieser API dokumentiert.                          |
+| `details` | Originaldetails, falls vorhanden, sonst `null`.                                                   |
+| `status`  | Numerischer Status aus dem Fehler oder der SDK-Antwort, falls vorhanden, sonst `undefined`.       |
+| `cause`   | Das ursprüngliche Fehlerobjekt oder der ursprüngliche Fehlerwert, sonst `undefined`.              |
+
+`message`, `details`, `status` und `cause` dienen der Diagnose.
+`details` und `cause` können interne Informationen enthalten.
+
+| Eigener Code          | Bedeutung                                                                                                                                    |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `username_taken`      | Die Vorabprüfung bei `signUp` meldet einen belegten Namen.                                                                                   |
+| `auth_error`          | Supabase Auth meldet oder wirft einen Fehler ohne eigenen Code.                                                                              |
+| `request_failed`      | Eine sonstige SDK-Anfrage meldet oder wirft einen Fehler ohne eigenen Code.                                                                  |
+| `unexpected_response` | Die Antwort fehlt oder enthält kein erwartetes Ergebnis. Reguläres `null`, `false` und `[]` bleiben gültig, wenn die Operation sie vorsieht. |
+| `invalid_model_input` | `leaveGroup` wurde ohne bekannten Beitrittszeitpunkt oder Administrator aufgerufen (`leave_group_snapshot_required`).                        |
+
+Häufige PostgreSQL-Codes:
 
 | Code    | Bedeutung                                                        |
 | ------- | ---------------------------------------------------------------- |
@@ -330,9 +369,9 @@ und die beabsichtigte Änderung im Controller erneut prüfen oder berechnen.
 
 Ein Fehler verwirft alle Änderungen des Aufrufs an Positionen, Session und Ort.
 
-Der Profil-Trigger legt `username_empty` auf Datenbankebene fest.
-`signUp` erhält weiterhin den oben beschriebenen Supabase-Auth-Fehler ohne
-diesen Hint.
+Der Profil-Trigger verwendet ebenfalls `username_empty`. Bei direkten
+Auth-Aufrufen kann Supabase diesen Datenbank-Hint durch einen allgemeinen
+Auth-Fehler ersetzen. `signUp` erhält den Hint bei der Vorabprüfung über PostgREST.
 
 ### SQL-Typfehler
 

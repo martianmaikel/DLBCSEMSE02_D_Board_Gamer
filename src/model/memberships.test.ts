@@ -69,9 +69,10 @@ describe('leaveGroup', () => {
   it.each(['expectedJoinedAt', 'expectedAdminMembershipId'] as const)(
     'rejects an unknown %s before calling the database',
     async (field) => {
-      await expect(leaveGroup({ ...input, [field]: null })).rejects.toThrow(
-        'Membership joining time and group administrator must be known before leaving',
-      );
+      await expect(leaveGroup({ ...input, [field]: null })).rejects.toMatchObject({
+        code: 'invalid_model_input',
+        hint: 'leave_group_snapshot_required',
+      });
       expect(mockRpc).not.toHaveBeenCalled();
     },
   );
@@ -80,7 +81,7 @@ describe('leaveGroup', () => {
     const error = { code: 'PT409', message: 'Membership or administrator changed' };
     mockSingle.mockResolvedValue({ data: null, error });
 
-    await expect(leaveGroup(input)).rejects.toBe(error);
+    await expect(leaveGroup(input)).rejects.toMatchObject({ ...error, cause: error });
   });
 
   it.each([
@@ -92,6 +93,6 @@ describe('leaveGroup', () => {
   ])('rejects an incomplete result: $message', async ({ data, message }) => {
     mockSingle.mockResolvedValue({ data, error: null });
 
-    await expect(leaveGroup(input)).rejects.toThrow(message);
+    await expect(leaveGroup(input)).rejects.toMatchObject({ code: 'unexpected_response', message });
   });
 });

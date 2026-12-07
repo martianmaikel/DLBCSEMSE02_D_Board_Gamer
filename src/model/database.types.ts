@@ -361,6 +361,10 @@ export type Database = {
           isSetofReturn: true;
         };
       };
+      is_username_available: {
+        Args: { candidate_username: string };
+        Returns: boolean;
+      };
       leave_group: {
         Args: {
           expected_admin_id: string;
