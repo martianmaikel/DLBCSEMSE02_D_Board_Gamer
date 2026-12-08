@@ -12,6 +12,7 @@ import {
   leaveGroup,
   confirmSession,
   createSession,
+  designateActualHost,
   getSessionsForGroup,
   cancelSession,
   createGroup,
@@ -284,6 +285,64 @@ describe('US2 memberships and access with local Supabase', () => {
 
     expect(history.find((membership) => membership.id === memberMembershipId)).toEqual(departed);
   });
+
+  it('returns each scheduled planned or actual host session once and preserves the sessions', async () => {
+    const foreign = await createHostingGroup();
+    await createSession({
+      groupId: foreign.group.id,
+      plannedHostMembershipId: foreign.memberMembershipId,
+      startsAt: '2099-01-01T18:00:00Z',
+      durationMinutes: 120,
+      location: { kind: 'new', address: 'Other group host departure location' },
+    });
+    const foreignSessionsBefore = await getSessionsForGroup(foreign.group.id);
+
+    const { group, ownerMembershipId, memberMembershipId } = await createHostingGroup();
+    const departingMember = (await getActiveMembersForGroup(group.id)).find(
+      (membership) => membership.id === memberMembershipId,
+    );
+    if (!departingMember) {
+      throw new Error('Host departure fixture has no member membership');
+    }
+
+    const schedule = (plannedHostMembershipId: string, startsAt: string) =>
+      createSession({
+        groupId: group.id,
+        plannedHostMembershipId,
+        startsAt,
+        durationMinutes: 120,
+        location: { kind: 'new', address: 'Host departure location' },
+      });
+
+    const planned = await schedule(memberMembershipId, '2020-02-01T18:00:00Z');
+    await designateActualHost(planned, ownerMembershipId);
+    const actual = await schedule(ownerMembershipId, '2099-02-01T18:00:00Z');
+    await designateActualHost(actual, memberMembershipId);
+    const both = await schedule(memberMembershipId, '2099-03-01T18:00:00Z');
+    await designateActualHost(both, memberMembershipId);
+    const cancelled = await schedule(memberMembershipId, '2099-04-01T18:00:00Z');
+    await cancelSession(cancelled);
+    const completed = await schedule(memberMembershipId, '2020-05-01T18:00:00Z');
+    await schedule(ownerMembershipId, '2099-05-01T18:00:00Z');
+
+    await signIn(member.email, member.password);
+    await confirmSession(completed);
+    const sessionsBefore = await getSessionsForGroup(group.id);
+    const result = await leaveGroup({
+      groupId: group.id,
+      expectedJoinedAt: departingMember.joined_at,
+      expectedAdminMembershipId: ownerMembershipId,
+      successorMembershipId: null,
+    });
+
+    expect(result.groupDeleted).toBe(false);
+    expect([...result.affectedSessionIds].sort()).toEqual([planned.id, actual.id, both.id].sort());
+
+    await signIn(owner.email, owner.password);
+    await expect(getSessionsForGroup(group.id)).resolves.toEqual(sessionsBefore);
+    await expect(getSessionsForGroup(foreign.group.id)).resolves.toEqual(foreignSessionsBefore);
+  });
+
   it('reactivates the same membership with a new joining period and preserved session history', async () => {
     const { group, memberMembershipId } = await createHostingGroup();
 
@@ -589,7 +648,11 @@ describe('US2 memberships and access with local Supabase', () => {
       expectedAdminMembershipId: ownerMembershipId,
       successorMembershipId: null,
     };
-    await expect(leaveGroup(input)).resolves.toEqual({ groupDeleted: true, membership: null });
+    await expect(leaveGroup(input)).resolves.toEqual({
+      groupDeleted: true,
+      membership: null,
+      affectedSessionIds: [],
+    });
 
     // Service-role reads distinguish actual deletion from revoked RLS visibility.
     const deletedGroup = await fixtureAdmin.from('groups').select('*').eq('id', group.id);
@@ -722,6 +785,7 @@ describe('US2 memberships and access with local Supabase', () => {
     ).resolves.toEqual({
       groupDeleted: true,
       membership: null,
+      affectedSessionIds: [],
     });
   });
 
@@ -737,7 +801,10 @@ describe('US2 memberships and access with local Supabase', () => {
     const successes = results.filter((result) => result.status === 'fulfilled');
     const failures = results.filter((result) => result.status === 'rejected');
     expect(successes).toEqual([
-      { status: 'fulfilled', value: { groupDeleted: true, membership: null } },
+      {
+        status: 'fulfilled',
+        value: { groupDeleted: true, membership: null, affectedSessionIds: [] },
+      },
     ]);
     expect(failures).toHaveLength(1);
     expect(failures[0].reason).toMatchObject({ code: '42501' });

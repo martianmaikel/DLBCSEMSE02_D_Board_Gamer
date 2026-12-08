@@ -373,6 +373,7 @@ export type Database = {
           target_group_id: string;
         };
         Returns: {
+          affected_session_ids: string[];
           group_deleted: boolean;
           membership: Database['public']['Tables']['memberships']['Row'];
         }[];

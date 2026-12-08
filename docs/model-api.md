@@ -209,19 +209,28 @@ Auth-Accounts, Profile und Daten anderer Gruppen bleiben erhalten.
 Unter der Gruppensperre prüft die Operation Beitrittszeit und Administratorreferenz
 und meldet bei veralteten Erwartungswerten `PT409`.
 
-`leaveGroup` liefert jetzt statt einer einzelnen `Membership` den exportierten
-Typ `LeaveGroupResult`. Die Eingaben bleiben unverändert:
+`leaveGroup` liefert den exportierten Typ `LeaveGroupResult`:
 
 ```typescript
 type LeaveGroupResult =
-  { groupDeleted: false; membership: Membership } | { groupDeleted: true; membership: null };
+  | { groupDeleted: false; membership: Membership; affectedSessionIds: string[] }
+  | { groupDeleted: true; membership: null; affectedSessionIds: string[] };
 ```
 
 Der Controller unterscheidet beide Fälle über `groupDeleted`. Nur beim gewöhnlichen
 Austritt enthält `membership` den deaktivierten Datensatz, etwa als Snapshot für
 einen späteren Wiedereintritt. Nach Gruppenlöschung existiert kein solcher Datensatz.
-Die RPC `leave_group` liefert genau eine Zeile mit `group_deleted` und `membership`;
-das Model bildet diese auf das Ergebnis oben ab.
+
+`affectedSessionIds` enthält die IDs der Sessions derselben Gruppe mit Status
+`scheduled`, bei denen die austretende Mitgliedschaft als geplanter oder
+tatsächlicher Host eingetragen ist. Vergangene Termine zählen, solange ihr
+Status `scheduled` ist. Jede ID erscheint höchstens einmal. Ohne Treffer und
+bei Gruppenlöschung ist das Array leer. Hostreferenzen und Session-Status
+bleiben bei einem Austritt ohne Gruppenlöschung erhalten.
+
+Die RPC `leave_group` ermittelt die IDs unter derselben Gruppensperre wie den
+Austritt. Sie liefert genau eine Zeile mit `group_deleted`, `membership` und
+`affected_session_ids` (`uuid[]`); das Model bildet diese auf `LeaveGroupResult` ab.
 
 Der Controller wählt den vereinbarten Nachfolger aus.
 Der optionale freiwillige Transfer per Anfrage und Annahme ist zurückgestellt.

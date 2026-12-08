@@ -284,12 +284,14 @@ describe('personal session participation with local Supabase', () => {
 
     expect(await leaveAs(member, first.group.id, first.ownerMembershipId)).toMatchObject({
       groupDeleted: false,
+      affectedSessionIds: [],
     });
     await leaveAs(otherMember, first.group.id, first.ownerMembershipId);
     expect(await storedOptOuts(firstSession.id)).toHaveLength(2);
     await expect(leaveAs(owner, first.group.id, first.ownerMembershipId)).resolves.toEqual({
       groupDeleted: true,
       membership: null,
+      affectedSessionIds: [],
     });
 
     await expect(storedOptOuts(firstSession.id)).resolves.toEqual([]);
