@@ -470,6 +470,35 @@ describe('US2 hosting sessions with local Supabase', () => {
     ).rejects.toMatchObject({ code: '22023', hint: 'session_not_scheduled' });
   });
 
+  it.each(['planned', 'designated'] as const)(
+    'rejects early confirmation by the %s host without changing the session or hosting order',
+    async (host) => {
+      const { group, memberMembershipId, otherMembershipId } = await createHostingGroup();
+      const scheduled = await createSession({
+        groupId: group.id,
+        plannedHostMembershipId: memberMembershipId,
+        startsAt: '2099-06-01T18:00:00Z',
+        durationMinutes: 120,
+        location: { kind: 'new', address: 'US2 future confirmation location' },
+      });
+      const session =
+        host === 'designated' ? await designateActualHost(scheduled, otherMembershipId) : scheduled;
+      const caller = host === 'designated' ? otherMember : member;
+
+      await expect(confirmSession(session)).rejects.toMatchObject({ code: '42501' });
+      await signIn(caller.email, caller.password);
+      const sessionsBefore = await getSessionsForGroup(group.id);
+      const membersBefore = await getActiveMembersForGroup(group.id);
+
+      await expect(confirmSession(session)).rejects.toMatchObject({
+        code: '22023',
+        hint: 'session_not_started',
+      });
+      await expect(getSessionsForGroup(group.id)).resolves.toEqual(sessionsBefore);
+      await expect(getActiveMembersForGroup(group.id)).resolves.toEqual(membersBefore);
+    },
+  );
+
   it('allows only the planned host to confirm when no actual host is designated', async () => {
     const { group, memberMembershipId } = await createHostingGroup();
 

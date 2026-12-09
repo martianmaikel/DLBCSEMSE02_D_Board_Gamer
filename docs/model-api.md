@@ -143,6 +143,8 @@ dieser Schnittstellenergänzung.
 | `confirmSession(expectedSession)`                              | Aktuelles Mitglied, das als tatsächlicher Host benannt ist; ohne Benennung der geplante Host. Liefert die abgeschlossene `Session`.                                                  |
 
 Bearbeiten, Stornieren, Benennen und Bestätigen erfordern `status = scheduled`.
+Eine Bestätigung ist ab `starts_at` möglich. Maßgeblich ist die aktuelle
+Datenbankzeit, nachdem die Datenbank die erforderlichen Sperren erworben hat.
 Ein neuer oder neu zugewiesener geplanter Host muss aktiv und hostingbereit sein.
 Ein benannter tatsächlicher Host muss aktiv sein; Hosting-Bereitschaft ist dafür
 nicht erforderlich.
@@ -386,6 +388,7 @@ PostgREST liefert ihn im Feld `hint`. Zur Zuordnung `code` und `hint` verwenden;
 | `22023` | `expected_session_not_object`     | `updateSession`, `cancelSession`, `designateActualHost`, `confirmSession`: Erwarteter Session-Zustand ist kein JSON-Objekt.        |
 | `22023` | `expected_session_incomplete`     | Dieselben vier Session-Operationen: Im erwarteten Zustand fehlen Pflichtfelder.                                                    |
 | `22023` | `session_not_scheduled`           | `updateSession`, `cancelSession`, `designateActualHost`, `confirmSession`, `optOutOfSession`: Status ist nicht `scheduled`.        |
+| `22023` | `session_not_started`             | `confirmSession`: Der geplante Startzeitpunkt liegt noch in der Zukunft.                                                           |
 | `22023` | `actual_host_invalid`             | `designateActualHost`: Der angegebene tatsächliche Host ist keine aktive Mitgliedschaft derselben Gruppe.                          |
 | `22023` | `responsible_host_cannot_opt_out`  | `optOutOfSession`: Die eigene Mitgliedschaft ist der aktuell verantwortliche Host.                                                 |
 | `22023` | `host_has_opted_out`               | `updateSession`, `designateActualHost`: Das neu als Host ausgewählte Mitglied hat diese Session persönlich abgesagt.               |
