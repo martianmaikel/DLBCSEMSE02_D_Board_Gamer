@@ -266,6 +266,17 @@ ist für alte Sessions zulässig. Eine zwischenzeitliche Änderung nur der Dauer
 führt ebenfalls zu `PT409`. Danach neu laden, statt mit dem alten Snapshot
 fortzufahren.
 
+`designateActualHost` kann den tatsächlichen Host mehrfach wechseln. Der
+geplante Host bleibt dabei gespeichert. `updateSession` und `designateActualHost`
+weisen einer Session kein Mitglied neu als geplanten bzw. tatsächlichen Host
+zu, wenn es diese Session persönlich abgesagt hat. Die Prüfung gilt für
+das Ändern der geplanten Hostreferenz. Startzeit, Dauer und Ort lassen sich
+auch dann bearbeiten, wenn der ersetzte geplante Host abgesagt hat, ausgetreten
+ist oder seine Hosting-Bereitschaft deaktiviert hat. Dazu muss ein anderes
+Mitglied als tatsächlicher Host eingetragen sein und die geplante Hostreferenz
+unverändert bleiben. Neue geplante Hosts müssen weiterhin zur Gruppe gehören,
+aktiv und hostingbereit sein.
+
 ### Persönliche Session-Absage
 
 `optOutOfSession(sessionId)` speichert die eigene Absage zu einer geplanten
@@ -273,11 +284,21 @@ Session (`scheduled`) und liefert `Promise<void>`. Wiederholte Aufrufe
 erzeugen keinen weiteren Datensatz. Session-Status, Hostzuordnung und
 Hosting-Reihenfolge bleiben erhalten.
 
+Nur der aktuell verantwortliche Host darf nicht persönlich absagen. Das ist
+der tatsächliche Host, falls benannt, sonst der geplante Host. Nach einer
+Neubenennung darf der bisher verantwortliche Host absagen. Eine Hostzuweisung
+löscht keine bestehende persönliche Absage. Die Datenbank prüft Absage und
+Hostzuweisung unter derselben Gruppensperre.
+
 `getSessionParticipants(sessionId)` liefert `Membership[]` mit den aktuell
 aktiven Mitgliedern der Session-Gruppe ohne persönliche Absage. Beide
 Aufrufe erfordern eine aktive Mitgliedschaft in dieser Gruppe. Die
 Teilnehmerliste ist eine Planungssicht und wird unabhängig vom Session-Status
 aus den aktuellen Mitgliedschaften ermittelt.
+
+Der Controller kann diese Liste als Grundlage für Hostkandidaten verwenden,
+um Mitglieder mit persönlicher Absage auszuschließen. Weitere Kriterien wie
+die Hosting-Bereitschaft für geplante Hosts sind separat zu prüfen.
 
 ## Atomare Speicherung und Controller-Verantwortung
 
@@ -366,6 +387,8 @@ PostgREST liefert ihn im Feld `hint`. Zur Zuordnung `code` und `hint` verwenden;
 | `22023` | `expected_session_incomplete`     | Dieselben vier Session-Operationen: Im erwarteten Zustand fehlen Pflichtfelder.                                                    |
 | `22023` | `session_not_scheduled`           | `updateSession`, `cancelSession`, `designateActualHost`, `confirmSession`, `optOutOfSession`: Status ist nicht `scheduled`.        |
 | `22023` | `actual_host_invalid`             | `designateActualHost`: Der angegebene tatsächliche Host ist keine aktive Mitgliedschaft derselben Gruppe.                          |
+| `22023` | `responsible_host_cannot_opt_out`  | `optOutOfSession`: Die eigene Mitgliedschaft ist der aktuell verantwortliche Host.                                                 |
+| `22023` | `host_has_opted_out`               | `updateSession`, `designateActualHost`: Das neu als Host ausgewählte Mitglied hat diese Session persönlich abgesagt.               |
 | `22023` | `username_empty`                  | `saveOwnProfile` und Profil-Trigger bei der Registrierung: Benutzername fehlt oder ist nach Normalisierung leer.                   |
 
 Die Positionsspeicherung gilt auch für mitgespeicherte `positionChanges` bei
