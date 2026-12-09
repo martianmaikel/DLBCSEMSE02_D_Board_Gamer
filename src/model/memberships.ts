@@ -60,7 +60,7 @@ export type HostingWillingnessInput = {
 export type HostPositionChange = {
   membershipId: string;
   expectedPosition: number | null;
-  newPosition: number | null;
+  newPosition: number;
 };
 
 // Internal serialization helper, also used by session storage operations.

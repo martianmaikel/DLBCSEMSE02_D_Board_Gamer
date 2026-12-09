@@ -158,30 +158,35 @@ Die exportierten Eingabetypen stehen in
 ### Hosting-Bereitschaft und Positionen
 
 `HostingWillingnessInput` enthält `groupId`, `newWillingness` und
-`expectedWillingness`. Das Abschalten leert die eigene Position.
-Das Einschalten weist keine Position zu.
+`expectedWillingness`. Nur das Mitglied selbst kann seine Hosting-Bereitschaft
+ändern. Das Abschalten leert die eigene Position. Das Einschalten hängt das
+Mitglied an die Rotation an, falls es noch keine Position hat. Eine bereits
+zugewiesene Position bleibt erhalten.
 
 Ein `HostPositionChange` enthält:
 
 - `membershipId`
 - `expectedPosition`: bisherige Position oder `null`
-- `newPosition`: neue positive Position oder `null`
+- `newPosition`: neue Position als positive Ganzzahl
 
 `saveHostPositions` benötigt eine nicht leere Änderungsliste mit eindeutigen
 Mitgliedschafts-IDs. Alle Zielmitglieder müssen aktiv, hostingbereit und
 Mitglieder derselben Gruppe sein. Nicht aufgeführte Positionen bleiben erhalten.
+Administratoren können Mitglieder umsortieren. `null` ist als neue Position
+unzulässig, auch bei Positionsänderungen zusammen mit einer Session-Operation.
 
 ### Aufnahme und Wiedereintritt
 
 `AdmitGroupMemberInput` enthält `groupId`, `userId` und `expectedMembership`.
 
 - `null` erwartet, dass noch keine Mitgliedschaft existiert.
+- Neue Mitglieder sind zunächst nicht hostingbereit und haben keine Position.
 - Bei vorhandener Mitgliedschaft werden `id`, `is_active` und `joined_at`
   des zuletzt gelesenen Zustands übergeben.
 - Eine passende aktive Mitgliedschaft wird unverändert zurückgegeben.
 - Eine inaktive Mitgliedschaft wird mit derselben ID reaktiviert.
-  `joined_at` beginnt neu, die bisherige Hosting-Bereitschaft bleibt erhalten
-  und `host_position` bleibt `null`.
+  `joined_at` beginnt neu und die bisherige Hosting-Bereitschaft bleibt erhalten.
+  Hostingbereite Mitglieder kommen ans Ende der Rotation. Andere bleiben ohne Position.
 - Eine frühere Administratorrolle wird nicht wiederhergestellt.
 
 Für `admitGroupMember` muss der Aufrufer die `userId` eines bestehenden Auth-Kontos kennen.
@@ -383,7 +388,7 @@ PostgREST liefert ihn im Feld `hint`. Zur Zuordnung `code` und `hint` verwenden;
 | `22023` | `position_changes_empty`          | `saveHostPositions`: Die Änderungsliste ist leer.                                                                                  |
 | `22023` | `position_change_invalid`         | Positionsspeicherung: Ein Eintrag ist kein JSON-Objekt, enthält nicht alle Pflichtfelder oder hat einen unzulässigen JSON-Feldtyp. |
 | `22023` | `position_membership_ids_invalid` | Positionsspeicherung: Eingelesene Mitgliedschafts-IDs sind nicht eindeutig oder `NULL`.                                            |
-| `22023` | `host_position_invalid`           | Positionsspeicherung: Eine erwartete oder neue Position ist kleiner als 1.                                                         |
+| `22023` | `host_position_invalid`           | Positionsspeicherung: Eine Position ist kleiner als 1 oder die neue Position ist `NULL`.                                           |
 | `22023` | `membership_foreign`              | Positionsspeicherung oder geplanter Host bei `createSession`/`updateSession`: Mitgliedschaft unbekannt oder aus anderer Gruppe.    |
 | `22023` | `target_user_required`            | `admitGroupMember`: Die Nutzer-ID ist `NULL`.                                                                                      |
 | `22023` | `expected_membership_not_object`  | `admitGroupMember`: Erwarteter Mitgliedschaftszustand ist weder ein JSON-Objekt noch `null`.                                       |

@@ -119,13 +119,19 @@ einem veralteten Snapshot zu `PT409`.
 
 - Eine aktuelle Mitgliedschaft erfordert die passende Gruppe und Nutzer-ID
   sowie `is_active = true`.
+- Neue Mitglieder sind zunächst nicht hostingbereit und haben keine Position.
+  Aktivieren sie ihre Hosting-Bereitschaft, erhalten sie bei Bedarf eine
+  Position am Ende der Rotation. Deaktivieren sie sie, wird die Position geleert.
 - Beim Austritt bleibt derselbe Datensatz mit `is_active = false` erhalten,
   solange weitere aktive Mitglieder bleiben. Sein `host_position` wird
   geleert. Historische Hostreferenzen bleiben gültig.
 - Beim Wiedereintritt in eine bestehende Gruppe wird derselbe Datensatz
   reaktiviert. `joined_at` bezeichnet dann den Beginn der neuen
   ununterbrochenen Mitgliedschaft. Die bisherige Hosting-Bereitschaft
-  bleibt erhalten, die frühere Position wird nicht wiederhergestellt.
+  bleibt erhalten. Hostingbereite Mitglieder kommen ans Ende der Rotation.
+- Beim Anhängen vergibt die Datenbank unter der Gruppensperre die höchste
+  Position der Gruppe plus 1. Bei einer leeren Rotation beginnt sie bei 1.
+  Lücken, andere Positionen und gebuchte Sessions bleiben unverändert.
 - `host_position` speichert die Reihenfolge innerhalb einer Gruppe.
   Eine gesetzte Position ist positiv, innerhalb der Gruppe eindeutig und
   nur für aktive, hostingbereite Mitglieder zulässig.

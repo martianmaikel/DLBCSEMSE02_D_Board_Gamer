@@ -9,7 +9,6 @@ import {
   admitGroupMember,
   createGroup,
   getActiveMembersForGroup,
-  saveHostPositions,
   setHostingWillingness,
   signIn,
 } from '../index';
@@ -147,24 +146,6 @@ export function createUs2Fixtures() {
     });
 
     await signIn(owner.email, owner.password);
-
-    await saveHostPositions(group.id, [
-      {
-        membershipId: creator.id,
-        expectedPosition: null,
-        newPosition: 1,
-      },
-      {
-        membershipId: admittedMember.id,
-        expectedPosition: null,
-        newPosition: 2,
-      },
-      {
-        membershipId: admittedOther.id,
-        expectedPosition: null,
-        newPosition: 3,
-      },
-    ]);
 
     return {
       group,

@@ -192,7 +192,7 @@ describe('US2 memberships and access with local Supabase', () => {
 
     expect(updated.id).toBe(admittedMember.id);
     expect(updated.willing_to_host).toBe(true);
-    expect(updated.host_position).toBeNull();
+    expect(updated.host_position).toBe(1);
 
     await expect(
       setHostingWillingness({
@@ -206,7 +206,7 @@ describe('US2 memberships and access with local Supabase', () => {
       saveHostPositions(group.id, [
         {
           membershipId: admittedMember.id,
-          expectedPosition: null,
+          expectedPosition: 1,
           newPosition: 1,
         },
       ]),
@@ -216,7 +216,7 @@ describe('US2 memberships and access with local Supabase', () => {
 
     expect(visibleMembers.find((membership) => membership.id === admittedMember.id)).toMatchObject({
       willing_to_host: true,
-      host_position: null,
+      host_position: 1,
     });
 
     for (const membershipId of [creator.id, admittedOther.id]) {
@@ -400,7 +400,7 @@ describe('US2 memberships and access with local Supabase', () => {
       user_id: member.id,
       is_active: true,
       willing_to_host: true,
-      host_position: null,
+      host_position: 4,
     });
 
     expect(Date.parse(rejoined.joined_at ?? '')).toBeGreaterThan(
@@ -437,6 +437,49 @@ describe('US2 memberships and access with local Supabase', () => {
 
     await expect(getActiveMembersForGroup(group.id)).resolves.toContainEqual(rejoined);
   });
+
+  it('readmits an unwilling member without assigning a hosting position', async () => {
+    const { group, memberMembershipId, ownerMembershipId, otherMembershipId } =
+      await createHostingGroup();
+    await signIn(member.email, member.password);
+    const optedOut = await setHostingWillingness({
+      groupId: group.id,
+      expectedWillingness: true,
+      newWillingness: false,
+    });
+    const departed = expectRetainedMembership(
+      await leaveGroup({
+        groupId: group.id,
+        expectedJoinedAt: optedOut.joined_at,
+        expectedAdminMembershipId: ownerMembershipId,
+        successorMembershipId: null,
+      }),
+    );
+
+    await signIn(owner.email, owner.password);
+    const rejoined = await admitGroupMember({
+      groupId: group.id,
+      userId: member.id,
+      expectedMembership: departed,
+    });
+    expect(rejoined).toMatchObject({
+      id: memberMembershipId,
+      is_active: true,
+      willing_to_host: false,
+      host_position: null,
+    });
+    expect(
+      (await getActiveMembersForGroup(group.id)).map(({ id, host_position }) => [
+        id,
+        host_position,
+      ]),
+    ).toEqual([
+      [ownerMembershipId, 1],
+      [otherMembershipId, 3],
+      [memberMembershipId, null],
+    ]);
+  });
+
   it('persists administrator succession on departure without restoring it on rejoining', async () => {
     const { group, ownerMembershipId, memberMembershipId } = await createHostingGroup();
     const membersBefore = await getActiveMembersForGroup(group.id);
@@ -488,7 +531,7 @@ describe('US2 memberships and access with local Supabase', () => {
     expect(rejoined).toMatchObject({
       id: ownerMembershipId,
       is_active: true,
-      host_position: null,
+      host_position: 4,
     });
 
     await signIn(owner.email, owner.password);
@@ -909,7 +952,7 @@ describe('US2 memberships and access with local Supabase', () => {
       user_id: otherMember.id,
       is_active: true,
       willing_to_host: true,
-      host_position: null,
+      host_position: 3,
     });
 
     await expect(getActiveMembersForGroup(group.id)).resolves.toHaveLength(4);

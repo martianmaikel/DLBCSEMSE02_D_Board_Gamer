@@ -2,6 +2,7 @@
 /// <reference types="node" />
 
 import {
+  admitGroupMember,
   getActiveMembersForGroup,
   saveHostPositions,
   setHostingWillingness,
@@ -10,6 +11,7 @@ import {
 
 import type { Json } from './database.types';
 import { supabase } from './supabase';
+import { createLocalSupabaseMock } from './test-support/local-supabase';
 import { createUs2Fixtures, type TestAccount } from './test-support/us2-fixtures';
 
 jest.mock('./supabase', () => {
@@ -20,7 +22,7 @@ jest.mock('./supabase', () => {
   return createLocalSupabaseMock();
 });
 
-const { setup, cleanup, createHostingGroup } = createUs2Fixtures();
+const { setup, cleanup, createHostingGroup, createOwnedGroup } = createUs2Fixtures();
 
 let owner: TestAccount;
 let member: TestAccount;
@@ -37,7 +39,7 @@ describe('US2 hosting order with local Supabase', () => {
     await cleanup();
   });
 
-  it('swaps hosting positions atomically', async () => {
+  it('allows the administrator to swap positions but not remove a willing member', async () => {
     const { group, ownerMembershipId, memberMembershipId, otherMembershipId } =
       await createHostingGroup();
 
@@ -63,6 +65,20 @@ describe('US2 hosting order with local Supabase', () => {
       [ownerMembershipId, 2],
       [otherMembershipId, 3],
     ]);
+
+    const { error } = await supabase.rpc('save_host_positions', {
+      target_group_id: group.id,
+      position_changes: [
+        { membership_id: memberMembershipId, expected_position: 1, new_position: null },
+      ],
+    });
+    expect(error).toMatchObject({ code: '22023', hint: 'host_position_invalid' });
+
+    await supabase
+      .from('memberships')
+      .update({ willing_to_host: false, host_position: null })
+      .eq('id', memberMembershipId);
+    await expect(getActiveMembersForGroup(group.id)).resolves.toEqual(members);
   });
 
   it('distinguishes position validation errors from PostgreSQL type conversion errors', async () => {
@@ -182,7 +198,43 @@ describe('US2 hosting order with local Supabase', () => {
     ]);
   });
 
-  it('clears an opting-out member position without renumbering others', async () => {
+  it('gives concurrent activations distinct positions in the same group', async () => {
+    const { group, creator } = await createOwnedGroup();
+    const admitted = await admitGroupMember({
+      groupId: group.id,
+      userId: member.id,
+      expectedMembership: null,
+    });
+    const { supabase: memberClient } = createLocalSupabaseMock();
+    const { error } = await memberClient.auth.signInWithPassword({
+      email: member.email,
+      password: member.password,
+    });
+    expect(error).toBeNull();
+
+    const [activatedOwner, activatedMember] = await Promise.all([
+      setHostingWillingness({
+        groupId: group.id,
+        expectedWillingness: false,
+        newWillingness: true,
+      }),
+      memberClient
+        .rpc('set_hosting_willingness', {
+          target_group_id: group.id,
+          expected_willingness: false,
+          new_willingness: true,
+        })
+        .throwOnError(),
+    ]);
+
+    expect(activatedOwner.id).toBe(creator.id);
+    expect(activatedMember.data?.id).toBe(admitted.id);
+    const members = await getActiveMembersForGroup(group.id);
+    expect(members.map((membership) => membership.host_position)).toEqual([1, 2]);
+    expect(members).toEqual(expect.arrayContaining([activatedOwner, activatedMember.data]));
+  });
+
+  it('appends a member who opts back in without filling gaps or renumbering others', async () => {
     const { group, ownerMembershipId, memberMembershipId, otherMembershipId } =
       await createHostingGroup();
 
@@ -220,5 +272,31 @@ describe('US2 hosting order with local Supabase', () => {
         },
       ]),
     ).rejects.toMatchObject({ code: 'PT409' });
+
+    await signIn(member.email, member.password);
+    const reactivated = await setHostingWillingness({
+      groupId: group.id,
+      expectedWillingness: false,
+      newWillingness: true,
+    });
+    expect(reactivated).toMatchObject({ id: memberMembershipId, host_position: 4 });
+
+    await expect(
+      setHostingWillingness({
+        groupId: group.id,
+        expectedWillingness: true,
+        newWillingness: true,
+      }),
+    ).resolves.toEqual(reactivated);
+    expect(
+      (await getActiveMembersForGroup(group.id)).map(({ id, host_position }) => [
+        id,
+        host_position,
+      ]),
+    ).toEqual([
+      [ownerMembershipId, 1],
+      [otherMembershipId, 3],
+      [memberMembershipId, 4],
+    ]);
   });
 });
