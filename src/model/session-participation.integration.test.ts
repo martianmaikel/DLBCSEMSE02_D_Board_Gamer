@@ -39,12 +39,16 @@ let outsider: TestAccount;
 const responsibleHostError = { code: '22023', hint: 'responsible_host_cannot_opt_out' };
 const optedOutHostError = { code: '22023', hint: 'host_has_opted_out' };
 
-async function schedule(groupId: string, hostId: string): Promise<Session> {
+// A past start alone does not close a scheduled session to personal opt-outs.
+async function schedule(
+  groupId: string,
+  hostId: string,
+  startsAt = '2020-06-10T18:00:00Z',
+): Promise<Session> {
   return createSession({
     groupId,
     plannedHostMembershipId: hostId,
-    // A past start alone does not close a scheduled session to personal opt-outs.
-    startsAt: '2020-06-10T18:00:00Z',
+    startsAt,
     durationMinutes: 120,
     location: { kind: 'new', address: 'Personal participation test location' },
   });
@@ -344,6 +348,78 @@ describe('personal session participation with local Supabase', () => {
     await expect(storedOptOuts(session.id)).resolves.toEqual([
       { session_id: session.id, membership_id: memberMembershipId, group_id: group.id },
     ]);
+  });
+
+  it('clears only the departing membership’s future scheduled opt-outs and preserves history on rejoining', async () => {
+    const { group, ownerMembershipId, memberMembershipId, otherMembershipId } =
+      await createHostingGroup();
+    const otherGroup = await createHostingGroup();
+    const futureStart = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const future = await schedule(group.id, ownerMembershipId, futureStart);
+    const past = await schedule(group.id, ownerMembershipId);
+    const completed = await schedule(group.id, ownerMembershipId);
+    const cancelled = await schedule(group.id, ownerMembershipId, futureStart);
+    const elsewhere = await schedule(
+      otherGroup.group.id,
+      otherGroup.ownerMembershipId,
+      futureStart,
+    );
+
+    await signIn(otherMember.email, otherMember.password);
+    await optOutOfSession(future.id);
+    await signIn(member.email, member.password);
+    for (const session of [future, past, completed, cancelled, elsewhere]) {
+      await optOutOfSession(session.id);
+    }
+
+    await signIn(owner.email, owner.password);
+    await confirmSession(completed);
+    await cancelSession(cancelled);
+
+    const futureOptOuts = [
+      { session_id: future.id, membership_id: otherMembershipId, group_id: group.id },
+    ];
+    const retainedOptOuts = [past, completed, cancelled, elsewhere].map((session) => ({
+      session_id: session.id,
+      membership_id:
+        session.group_id === group.id ? memberMembershipId : otherGroup.memberMembershipId,
+      group_id: session.group_id,
+    }));
+
+    const departure = await leaveAs(member, group.id, ownerMembershipId);
+    if (departure.groupDeleted) {
+      throw new Error('Expected the group to remain after departure');
+    }
+    expect(departure.affectedSessionIds).toEqual([]);
+    await expect(storedOptOuts(future.id)).resolves.toEqual(futureOptOuts);
+    for (const optOut of retainedOptOuts) {
+      await expect(storedOptOuts(optOut.session_id)).resolves.toEqual([optOut]);
+    }
+
+    await signIn(owner.email, owner.password);
+    await updateSession({
+      expectedSession: past,
+      plannedHostMembershipId: ownerMembershipId,
+      startsAt: futureStart,
+      durationMinutes: 120,
+      location: { kind: 'existing', locationId: past.location_id },
+    });
+    await expect(storedOptOuts(past.id)).resolves.toEqual([
+      { session_id: past.id, membership_id: memberMembershipId, group_id: group.id },
+    ]);
+
+    const rejoined = await admitGroupMember({
+      groupId: group.id,
+      userId: member.id,
+      expectedMembership: departure.membership,
+    });
+    expect(rejoined).toMatchObject({ id: memberMembershipId, is_active: true });
+    await expect(storedOptOuts(future.id)).resolves.toEqual(futureOptOuts);
+    for (const optOut of retainedOptOuts) {
+      await expect(storedOptOuts(optOut.session_id)).resolves.toEqual([optOut]);
+    }
+    expect((await getSessionParticipants(future.id)).map((row) => row.id)).toContain(rejoined.id);
+    expect((await getSessionParticipants(past.id)).map((row) => row.id)).not.toContain(rejoined.id);
   });
 
   it('blocks direct client reads, forged opt-outs, changes and withdrawal', async () => {

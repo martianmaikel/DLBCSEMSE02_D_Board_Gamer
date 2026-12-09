@@ -205,8 +205,17 @@ Solange andere aktive Mitglieder bleiben, muss dieser eine andere aktive
 Mitgliedschaft derselben Gruppe sein. Bleiben aktive Mitglieder, wird die eigene
 Mitgliedschaft deaktiviert, ihre Hosting-Position geleert und ihre Historie erhalten.
 
+Im selben Vorgang löscht die Datenbank persönliche Absagen der austretenden
+Mitgliedschaft für Sessions dieser Gruppe mit Status `scheduled`, deren Startzeit
+nach dem Austrittszeitpunkt liegt. Maßgeblich ist die Datenbankserverzeit nach
+Erwerb der Gruppen- und Mitgliedschaftssperre. Persönliche Absagen für bereits
+begonnene, abgeschlossene oder stornierte Sessions bleiben erhalten.
+Ein Wiedereintritt stellt keine gelöschten Absagen wieder her und löscht keine
+erhaltenen Absagen.
+
 Beim Austritt des letzten aktiven Mitglieds werden Gruppe, Sessions, Orte und
 alle Mitgliedschaften atomar gelöscht, einschließlich inaktiver Mitgliedschaften.
+Mit den Sessions entfallen auch deren persönliche Absagen.
 Auth-Accounts, Profile und Daten anderer Gruppen bleiben erhalten.
 Unter der Gruppensperre prüft die Operation Beitrittszeit und Administratorreferenz
 und meldet bei veralteten Erwartungswerten `PT409`.
@@ -288,9 +297,11 @@ Hosting-Reihenfolge bleiben erhalten.
 
 Nur der aktuell verantwortliche Host darf nicht persönlich absagen. Das ist
 der tatsächliche Host, falls benannt, sonst der geplante Host. Nach einer
-Neubenennung darf der bisher verantwortliche Host absagen. Eine Hostzuweisung
-löscht keine bestehende persönliche Absage. Die Datenbank prüft Absage und
-Hostzuweisung unter derselben Gruppensperre.
+Neubenennung darf der bisher verantwortliche Host absagen. Weder eine Hostzuweisung
+noch eine Terminverschiebung löscht bestehende persönliche Absagen. Das gilt auch,
+wenn eine beim Austritt bereits begonnene Session während der Abwesenheit auf einen
+zukünftigen Termin verschoben wird. Die Datenbank prüft Absage und Hostzuweisung
+unter derselben Gruppensperre.
 
 `getSessionParticipants(sessionId)` liefert `Membership[]` mit den aktuell
 aktiven Mitgliedern der Session-Gruppe ohne persönliche Absage. Beide
