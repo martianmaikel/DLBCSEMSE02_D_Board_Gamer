@@ -238,6 +238,15 @@ describe('US2 hosting order with local Supabase', () => {
     const { group, ownerMembershipId, memberMembershipId, otherMembershipId } =
       await createHostingGroup();
 
+    const membersBeforeOptOut = await getActiveMembersForGroup(group.id);
+    const positionBeforeOptOut = membersBeforeOptOut.find(
+      (membership) => membership.id === memberMembershipId,
+    )?.host_position;
+
+    if (positionBeforeOptOut == null) {
+      throw new Error('Expected the member to have a host position before opting out');
+    }
+
     await signIn(member.email, member.password);
 
     const optedOut = await setHostingWillingness({
@@ -262,6 +271,18 @@ describe('US2 hosting order with local Supabase', () => {
     ]);
 
     await signIn(owner.email, owner.password);
+
+    await expect(
+      saveHostPositions(group.id, [
+        {
+          membershipId: memberMembershipId,
+          expectedPosition: positionBeforeOptOut,
+          newPosition: 4,
+        },
+      ]),
+    ).rejects.toMatchObject({ code: 'PT409' });
+
+    await expect(getActiveMembersForGroup(group.id)).resolves.toEqual(members);
 
     await expect(
       saveHostPositions(group.id, [
