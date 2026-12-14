@@ -218,10 +218,11 @@ begonnene, abgeschlossene oder stornierte Sessions bleiben erhalten.
 Ein Wiedereintritt stellt keine gelöschten Absagen wieder her und löscht keine
 erhaltenen Absagen.
 
-Beim Austritt des letzten aktiven Mitglieds werden Gruppe, Sessions, Orte und
-alle Mitgliedschaften atomar gelöscht, einschließlich inaktiver Mitgliedschaften.
-Mit den Sessions entfallen auch deren persönliche Absagen.
-Auth-Accounts, Profile und Daten anderer Gruppen bleiben erhalten.
+Beim Austritt des letzten aktiven Mitglieds löscht `leave_group` die Gruppe.
+Fremdschlüsselkaskaden löschen in derselben Transaktion ihre Sessions, Orte,
+aktiven und inaktiven Mitgliedschaften sowie die persönlichen Absagen zu
+ihren Sessions. Auth-Accounts, Profile und Daten anderer Gruppen bleiben
+erhalten. Auch Gruppenadministratoren dürfen Gruppen nicht direkt löschen.
 Unter der Gruppensperre prüft die Operation Beitrittszeit und Administratorreferenz
 und meldet bei veralteten Erwartungswerten `PT409`.
 

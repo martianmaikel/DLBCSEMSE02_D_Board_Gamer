@@ -15,6 +15,7 @@ erDiagram
     groups ||..o{ memberships : hat
     groups ||..o{ locations : hat
     groups ||..o{ sessions : hat
+    groups ||..o{ session_opt_outs : hat
     locations ||..o{ sessions : "ist Ort von"
     memberships |o..o| groups : verwaltet
     memberships |o..o{ sessions : "geplanter Host"
@@ -147,10 +148,11 @@ einem veralteten Snapshot zu `PT409`.
 - Beim Austritt des Administrators ist ein aktiver Nachfolger derselben
   Gruppe erforderlich, solange weitere aktive Mitglieder bleiben. Der
   Controller wählt den Nachfolger aus, die Austrittsoperation speichert ihn.
-- Beim Austritt des letzten aktiven Mitglieds werden die Gruppe, ihre Sessions,
-  Orte und alle Mitgliedschaften einschließlich inaktiver Mitgliedschaften in
-  einer Transaktion gelöscht. Auth-Accounts, Profile und andere Gruppen bleiben
-  erhalten.
+- Beim Austritt des letzten aktiven Mitglieds löscht `leave_group` den
+  Gruppendatensatz. Die zugehörigen Sessions, Orte und Mitgliedschaften
+  (auch inaktive) werden über `ON DELETE CASCADE` in derselben Transaktion
+  gelöscht. Die Gruppe löscht auch ihre persönlichen Absagen per Kaskade.
+  Auth-Accounts, Profile und andere Gruppen bleiben erhalten.
 - Ein Wiedereintritt stellt eine frühere Administratorrolle nicht wieder her.
 - Geplanter und tatsächlicher Host werden getrennt gespeichert. Die geschützte
   Bestätigung speichert den tatsächlichen Host und `completed` gemeinsam.
@@ -174,6 +176,15 @@ Session werden ihre Absagen mitgelöscht.
   beide Hostreferenzen und den Session-Ort innerhalb derselben Gruppe.
   Grundlage sind eindeutige Kombinationen aus `group_id` und `id`
   in `memberships` beziehungsweise `locations`.
+- Beim Löschen der Gruppe entfällt ihre Administratorreferenz zusammen mit
+  dem Gruppendatensatz. Die direkte Gruppenkaskade für persönliche Absagen
+  stellt sicher, dass deren Mitgliedschaftsreferenz unabhängig von der
+  Reihenfolge der Kaskaden gültig bleibt. Beim Löschen einer einzelnen
+  Session greift weiterhin die Kaskade über die Session.
+- Neue gruppeneigene Tabellen müssen einen passenden
+  `ON DELETE CASCADE`-Fremdschlüssel auf die Gruppe oder auf die Tabelle
+  definieren, der ihre Datensätze gehören. Weitere Referenzen innerhalb
+  der Gruppe müssen bei der Löschung weiterhin gültig bleiben.
 
 | Feld | Bedeutung von `NULL` |
 | --- | --- |

@@ -131,6 +131,13 @@ export type Database = {
         };
         Relationships: [
           {
+            foreignKeyName: 'session_opt_outs_group_id_fkey';
+            columns: ['group_id'];
+            isOneToOne: false;
+            referencedRelation: 'groups';
+            referencedColumns: ['id'];
+          },
+          {
             foreignKeyName: 'session_opt_outs_membership_same_group_fk';
             columns: ['group_id', 'membership_id'];
             isOneToOne: false;

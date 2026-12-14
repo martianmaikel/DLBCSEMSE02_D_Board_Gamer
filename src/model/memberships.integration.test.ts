@@ -15,6 +15,7 @@ import {
   designateActualHost,
   getSessionsForGroup,
   cancelSession,
+  optOutOfSession,
   createGroup,
   saveOwnProfile,
   type LeaveGroupResult,
@@ -650,6 +651,12 @@ describe('US2 memberships and access with local Supabase', () => {
       durationMinutes: 120,
       location: { kind: 'new', address: 'Deleted cancelled session location' },
     });
+    await signIn(otherMember.email, otherMember.password);
+    await optOutOfSession(cancelled.id);
+    const memberDeletion = await supabase.from('groups').delete().eq('id', group.id);
+    expect(memberDeletion.error).toMatchObject({ code: '42501' });
+
+    await signIn(owner.email, owner.password);
     await cancelSession(cancelled);
     await createSession({
       groupId: group.id,
@@ -684,6 +691,17 @@ describe('US2 memberships and access with local Supabase', () => {
     expect(await getMembersForGroupIncludingInactive(group.id)).toHaveLength(3);
     expect(await getActiveMembersForGroup(group.id)).toEqual([administrator]);
     expect(await getSessionsForGroup(group.id)).toHaveLength(3);
+    const retainedOptOuts = await fixtureAdmin
+      .from('session_opt_outs')
+      .select('*')
+      .eq('group_id', group.id);
+    expect(retainedOptOuts.error).toBeNull();
+    expect(retainedOptOuts.data).toEqual([
+      { group_id: group.id, session_id: cancelled.id, membership_id: otherMembershipId },
+    ]);
+
+    const adminDeletion = await supabase.from('groups').delete().eq('id', group.id);
+    expect(adminDeletion.error).toMatchObject({ code: '42501' });
 
     const input = {
       groupId: group.id,
@@ -701,7 +719,7 @@ describe('US2 memberships and access with local Supabase', () => {
     const deletedGroup = await fixtureAdmin.from('groups').select('*').eq('id', group.id);
     expect(deletedGroup.error).toBeNull();
     expect(deletedGroup.data).toEqual([]);
-    for (const table of ['sessions', 'locations', 'memberships'] as const) {
+    for (const table of ['sessions', 'locations', 'memberships', 'session_opt_outs'] as const) {
       const result = await fixtureAdmin.from(table).select('*').eq('group_id', group.id);
       expect(result.error).toBeNull();
       expect(result.data).toEqual([]);
