@@ -321,6 +321,8 @@ Regeln:
   bestehen. Sie kommen in `sessionsWithoutHost` zurück und erscheinen bei der Leitung als
   Hinweis `assign-host`, bis sie eine Vertretung benennt.
 - Freiwillige Übergabe der Leitung per Anfrage und Zustimmung kommt später.
+- **Umsetzungsstand:** `renameGroup`, `removeMember` und `allowRejoin` folgen, sobald das Model
+  sie anbietet. Bis dahin ist `removedUsers` immer leer.
 
 ```mermaid
 flowchart TD

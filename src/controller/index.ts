@@ -25,3 +25,7 @@ export type { SessionStatus, SessionSummary } from './sessions/summary';
 export { reorderHosts, setHostingWillingness, useHostRotation } from './rotation/rotation';
 export type { HostRotation } from './rotation/rotation';
 export type { GroupMember } from './groups/members';
+
+// Gruppen und Gruppenleitung
+export { createGroup, leaveGroup, useGroup, useMyGroups } from './groups/groups';
+export type { GroupDetails, GroupSummary, MembershipChange, RemovedUser } from './groups/groups';
