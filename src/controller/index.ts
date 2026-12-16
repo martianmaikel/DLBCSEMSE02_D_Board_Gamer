@@ -12,3 +12,6 @@ export type {
   LoadState,
   UserRef,
 } from './core/types';
+
+// Überschneidungen (E1)
+export type { ScheduleWarning, WarningKind } from './overlap/find-conflicts';
