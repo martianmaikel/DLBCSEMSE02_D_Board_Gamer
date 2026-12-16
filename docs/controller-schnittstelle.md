@@ -157,7 +157,7 @@ export type GroupRole = 'admin' | 'member';
 
 export interface UserRef {
   userId: string;
-  username: string;
+  username: string | null; // null: kein Profil oder nicht mehr in einer gemeinsamen Gruppe
 }
 ```
 
@@ -484,11 +484,11 @@ export interface SessionSummary {
   groupName: string;
   startsAt: Date;
   endsAt: Date;
-  location: { id: string; label: string; address: string };
-  plannedHost: UserRef; // laut Rotation, bleibt fest
+  location: { id: string; label: string; address: string }; // label = address, bis das Model Namen hat
+  plannedHost: UserRef | null; // laut Rotation, bleibt fest, null nur bei Altdaten ohne Host
   host: UserRef | null; // tatsächlich: Vertretung oder plannedHost, null = Person ist ausgetreten
   status: SessionStatus;
-  cancelReason: string | null;
+  cancelReason: string | null; // vorerst immer null, das Model speichert keinen Grund
   myParticipation: 'attending' | 'opted-out'; // siehe Teilnahme
   participantCount: number; // aktive Mitglieder ohne persönliche Absage
   lateReportCount: number; // Story 6
@@ -595,7 +595,8 @@ export interface SessionDraft {
   groupId: string;
   startsAt: Date;
   durationMinutes: number; // 30 bis 1440, Vorschlag im Formular: 240
-  locationId: string;
+  locationId?: string; // vorhandener Ort, genau eins von locationId und newLocationAddress
+  newLocationAddress?: string; // legt einen neuen Ort der Gruppe an, 3 bis 200 Zeichen
   plannedHostUserId?: string; // fehlend = nächste Person laut Rotation
 }
 
@@ -621,7 +622,7 @@ export function updateSession(
 ): Promise<ActionResult<SavedSession>>; // Leitung
 export function cancelSession(
   sessionId: string,
-  reason?: string,
+  reason?: string, // noch nicht umgesetzt, folgt mit dem Absagegrund im Model
 ): Promise<ActionResult<SessionSummary>>; // Leitung
 ```
 
