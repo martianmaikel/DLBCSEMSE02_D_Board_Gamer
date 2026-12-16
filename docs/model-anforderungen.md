@@ -22,16 +22,16 @@ der Controller die beschriebenen Daten lesen und die Änderungen auslösen kann.
 
 Alles andere fehlt. Aus der App heraus kann bisher nichts geschrieben werden.
 
-## Abgleich mit PR #7 (Stand 02.12.2026)
+## Abgleich mit PR #7 (Stand 16.12.2026)
 
 PR #7 deckt Profile, Gruppe anlegen, Austritt mit Nachfolge, Aufnahme, Hosting-Bereitschaft,
 Reihenfolge, Termine anlegen, ändern, absagen, tatsächlichen Host benennen, Bestätigung und
-persönliche Absage ab. Danke! Aus Controller-Sicht fehlt noch:
+persönliche Absage ab. Danke! Seit dem 07.12. auch unterscheidbare Fehler (`ModelError` mit
+`code` und `hint`, veralteter Stand immer `PT409`, `username_taken`). Aus Controller-Sicht fehlt
+noch (Review-Punkte zusätzlich in Issue #8):
 
 | Bedarf                                                                                                            | Wofür                                | Dringlichkeit |
 | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ------------- |
-| Fehler unterscheidbar: veralteter Stand immer `PT409`, `22023` je Ursache unterscheidbar (z. B. stabiler `hint`)  | `conflict`, `window-closed`, `field` | hoch          |
-| Einheitliche Fehlerklasse im TS-Model mit `code`, erkennbares "Benutzername vergeben"                             | `username-taken`, Fehlerzuordnung    | hoch          |
 | `signOut`, aktuelle Anmeldung, Anmeldeänderungen beobachten                                                       | `useAuth`                            | hoch          |
 | Termine eines Zeitraums über alle eigenen Gruppen, mit Ort, Gruppe, Hosts, eigener Absage                         | Übersicht, Kalender, E1              | mittel        |
 | Beim Austritt die betroffenen kommenden Termine zurückgeben, in denen die Person Host ist                         | `sessionsWithoutHost`, `assign-host` | mittel        |
