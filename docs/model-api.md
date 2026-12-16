@@ -143,6 +143,8 @@ dieser Schnittstellenergänzung.
 | `confirmSession(expectedSession)`                              | Aktuelles Mitglied, das als tatsächlicher Host benannt ist; ohne Benennung der geplante Host. Liefert die abgeschlossene `Session`.                                                  |
 
 Bearbeiten, Stornieren, Benennen und Bestätigen erfordern `status = scheduled`.
+Eine Bestätigung ist ab `starts_at` möglich. Maßgeblich ist die aktuelle
+Datenbankzeit, nachdem die Datenbank die erforderlichen Sperren erworben hat.
 Ein neuer oder neu zugewiesener geplanter Host muss aktiv und hostingbereit sein.
 Ein benannter tatsächlicher Host muss aktiv sein; Hosting-Bereitschaft ist dafür
 nicht erforderlich.
@@ -156,30 +158,35 @@ Die exportierten Eingabetypen stehen in
 ### Hosting-Bereitschaft und Positionen
 
 `HostingWillingnessInput` enthält `groupId`, `newWillingness` und
-`expectedWillingness`. Das Abschalten leert die eigene Position.
-Das Einschalten weist keine Position zu.
+`expectedWillingness`. Nur das Mitglied selbst kann seine Hosting-Bereitschaft
+ändern. Das Abschalten leert die eigene Position. Das Einschalten hängt das
+Mitglied an die Rotation an, falls es noch keine Position hat. Eine bereits
+zugewiesene Position bleibt erhalten.
 
 Ein `HostPositionChange` enthält:
 
 - `membershipId`
 - `expectedPosition`: bisherige Position oder `null`
-- `newPosition`: neue positive Position oder `null`
+- `newPosition`: neue Position als positive Ganzzahl
 
 `saveHostPositions` benötigt eine nicht leere Änderungsliste mit eindeutigen
 Mitgliedschafts-IDs. Alle Zielmitglieder müssen aktiv, hostingbereit und
 Mitglieder derselben Gruppe sein. Nicht aufgeführte Positionen bleiben erhalten.
+Administratoren können Mitglieder umsortieren. `null` ist als neue Position
+unzulässig, auch bei Positionsänderungen zusammen mit einer Session-Operation.
 
 ### Aufnahme und Wiedereintritt
 
 `AdmitGroupMemberInput` enthält `groupId`, `userId` und `expectedMembership`.
 
 - `null` erwartet, dass noch keine Mitgliedschaft existiert.
+- Neue Mitglieder sind zunächst nicht hostingbereit und haben keine Position.
 - Bei vorhandener Mitgliedschaft werden `id`, `is_active` und `joined_at`
   des zuletzt gelesenen Zustands übergeben.
 - Eine passende aktive Mitgliedschaft wird unverändert zurückgegeben.
 - Eine inaktive Mitgliedschaft wird mit derselben ID reaktiviert.
-  `joined_at` beginnt neu, die bisherige Hosting-Bereitschaft bleibt erhalten
-  und `host_position` bleibt `null`.
+  `joined_at` beginnt neu und die bisherige Hosting-Bereitschaft bleibt erhalten.
+  Hostingbereite Mitglieder kommen ans Ende der Rotation. Andere bleiben ohne Position.
 - Eine frühere Administratorrolle wird nicht wiederhergestellt.
 
 Für `admitGroupMember` muss der Aufrufer die `userId` eines bestehenden Auth-Kontos kennen.
@@ -203,25 +210,44 @@ Solange andere aktive Mitglieder bleiben, muss dieser eine andere aktive
 Mitgliedschaft derselben Gruppe sein. Bleiben aktive Mitglieder, wird die eigene
 Mitgliedschaft deaktiviert, ihre Hosting-Position geleert und ihre Historie erhalten.
 
-Beim Austritt des letzten aktiven Mitglieds werden Gruppe, Sessions, Orte und
-alle Mitgliedschaften atomar gelöscht, einschließlich inaktiver Mitgliedschaften.
-Auth-Accounts, Profile und Daten anderer Gruppen bleiben erhalten.
+Im selben Vorgang löscht die Datenbank persönliche Absagen der austretenden
+Mitgliedschaft für Sessions dieser Gruppe mit Status `scheduled`, deren Startzeit
+nach dem Austrittszeitpunkt liegt. Maßgeblich ist die Datenbankserverzeit nach
+Erwerb der Gruppen- und Mitgliedschaftssperre. Persönliche Absagen für bereits
+begonnene, abgeschlossene oder stornierte Sessions bleiben erhalten.
+Ein Wiedereintritt stellt keine gelöschten Absagen wieder her und löscht keine
+erhaltenen Absagen.
+
+Beim Austritt des letzten aktiven Mitglieds löscht `leave_group` die Gruppe.
+Fremdschlüsselkaskaden löschen in derselben Transaktion ihre Sessions, Orte,
+aktiven und inaktiven Mitgliedschaften sowie die persönlichen Absagen zu
+ihren Sessions. Auth-Accounts, Profile und Daten anderer Gruppen bleiben
+erhalten. Auch Gruppenadministratoren dürfen Gruppen nicht direkt löschen.
 Unter der Gruppensperre prüft die Operation Beitrittszeit und Administratorreferenz
 und meldet bei veralteten Erwartungswerten `PT409`.
 
-`leaveGroup` liefert jetzt statt einer einzelnen `Membership` den exportierten
-Typ `LeaveGroupResult`. Die Eingaben bleiben unverändert:
+`leaveGroup` liefert den exportierten Typ `LeaveGroupResult`:
 
 ```typescript
 type LeaveGroupResult =
-  { groupDeleted: false; membership: Membership } | { groupDeleted: true; membership: null };
+  | { groupDeleted: false; membership: Membership; affectedSessionIds: string[] }
+  | { groupDeleted: true; membership: null; affectedSessionIds: string[] };
 ```
 
 Der Controller unterscheidet beide Fälle über `groupDeleted`. Nur beim gewöhnlichen
 Austritt enthält `membership` den deaktivierten Datensatz, etwa als Snapshot für
 einen späteren Wiedereintritt. Nach Gruppenlöschung existiert kein solcher Datensatz.
-Die RPC `leave_group` liefert genau eine Zeile mit `group_deleted` und `membership`;
-das Model bildet diese auf das Ergebnis oben ab.
+
+`affectedSessionIds` enthält die IDs der Sessions derselben Gruppe mit Status
+`scheduled`, bei denen die austretende Mitgliedschaft als geplanter oder
+tatsächlicher Host eingetragen ist. Vergangene Termine zählen, solange ihr
+Status `scheduled` ist. Jede ID erscheint höchstens einmal. Ohne Treffer und
+bei Gruppenlöschung ist das Array leer. Hostreferenzen und Session-Status
+bleiben bei einem Austritt ohne Gruppenlöschung erhalten.
+
+Die RPC `leave_group` ermittelt die IDs unter derselben Gruppensperre wie den
+Austritt. Sie liefert genau eine Zeile mit `group_deleted`, `membership` und
+`affected_session_ids` (`uuid[]`); das Model bildet diese auf `LeaveGroupResult` ab.
 
 Der Controller wählt den vereinbarten Nachfolger aus.
 Der optionale freiwillige Transfer per Anfrage und Annahme ist zurückgestellt.
@@ -257,6 +283,17 @@ ist für alte Sessions zulässig. Eine zwischenzeitliche Änderung nur der Dauer
 führt ebenfalls zu `PT409`. Danach neu laden, statt mit dem alten Snapshot
 fortzufahren.
 
+`designateActualHost` kann den tatsächlichen Host mehrfach wechseln. Der
+geplante Host bleibt dabei gespeichert. `updateSession` und `designateActualHost`
+weisen einer Session kein Mitglied neu als geplanten bzw. tatsächlichen Host
+zu, wenn es diese Session persönlich abgesagt hat. Die Prüfung gilt für
+das Ändern der geplanten Hostreferenz. Startzeit, Dauer und Ort lassen sich
+auch dann bearbeiten, wenn der ersetzte geplante Host abgesagt hat, ausgetreten
+ist oder seine Hosting-Bereitschaft deaktiviert hat. Dazu muss ein anderes
+Mitglied als tatsächlicher Host eingetragen sein und die geplante Hostreferenz
+unverändert bleiben. Neue geplante Hosts müssen weiterhin zur Gruppe gehören,
+aktiv und hostingbereit sein.
+
 ### Persönliche Session-Absage
 
 `optOutOfSession(sessionId)` speichert die eigene Absage zu einer geplanten
@@ -264,11 +301,23 @@ Session (`scheduled`) und liefert `Promise<void>`. Wiederholte Aufrufe
 erzeugen keinen weiteren Datensatz. Session-Status, Hostzuordnung und
 Hosting-Reihenfolge bleiben erhalten.
 
+Nur der aktuell verantwortliche Host darf nicht persönlich absagen. Das ist
+der tatsächliche Host, falls benannt, sonst der geplante Host. Nach einer
+Neubenennung darf der bisher verantwortliche Host absagen. Weder eine Hostzuweisung
+noch eine Terminverschiebung löscht bestehende persönliche Absagen. Das gilt auch,
+wenn eine beim Austritt bereits begonnene Session während der Abwesenheit auf einen
+zukünftigen Termin verschoben wird. Die Datenbank prüft Absage und Hostzuweisung
+unter derselben Gruppensperre.
+
 `getSessionParticipants(sessionId)` liefert `Membership[]` mit den aktuell
 aktiven Mitgliedern der Session-Gruppe ohne persönliche Absage. Beide
 Aufrufe erfordern eine aktive Mitgliedschaft in dieser Gruppe. Die
 Teilnehmerliste ist eine Planungssicht und wird unabhängig vom Session-Status
 aus den aktuellen Mitgliedschaften ermittelt.
+
+Der Controller kann diese Liste als Grundlage für Hostkandidaten verwenden,
+um Mitglieder mit persönlicher Absage auszuschließen. Weitere Kriterien wie
+die Hosting-Bereitschaft für geplante Hosts sind separat zu prüfen.
 
 ## Atomare Speicherung und Controller-Verantwortung
 
@@ -340,7 +389,7 @@ PostgREST liefert ihn im Feld `hint`. Zur Zuordnung `code` und `hint` verwenden;
 | `22023` | `position_changes_empty`          | `saveHostPositions`: Die Änderungsliste ist leer.                                                                                  |
 | `22023` | `position_change_invalid`         | Positionsspeicherung: Ein Eintrag ist kein JSON-Objekt, enthält nicht alle Pflichtfelder oder hat einen unzulässigen JSON-Feldtyp. |
 | `22023` | `position_membership_ids_invalid` | Positionsspeicherung: Eingelesene Mitgliedschafts-IDs sind nicht eindeutig oder `NULL`.                                            |
-| `22023` | `host_position_invalid`           | Positionsspeicherung: Eine erwartete oder neue Position ist kleiner als 1.                                                         |
+| `22023` | `host_position_invalid`           | Positionsspeicherung: Eine Position ist kleiner als 1 oder die neue Position ist `NULL`.                                           |
 | `22023` | `membership_foreign`              | Positionsspeicherung oder geplanter Host bei `createSession`/`updateSession`: Mitgliedschaft unbekannt oder aus anderer Gruppe.    |
 | `22023` | `target_user_required`            | `admitGroupMember`: Die Nutzer-ID ist `NULL`.                                                                                      |
 | `22023` | `expected_membership_not_object`  | `admitGroupMember`: Erwarteter Mitgliedschaftszustand ist weder ein JSON-Objekt noch `null`.                                       |
@@ -356,7 +405,10 @@ PostgREST liefert ihn im Feld `hint`. Zur Zuordnung `code` und `hint` verwenden;
 | `22023` | `expected_session_not_object`     | `updateSession`, `cancelSession`, `designateActualHost`, `confirmSession`: Erwarteter Session-Zustand ist kein JSON-Objekt.        |
 | `22023` | `expected_session_incomplete`     | Dieselben vier Session-Operationen: Im erwarteten Zustand fehlen Pflichtfelder.                                                    |
 | `22023` | `session_not_scheduled`           | `updateSession`, `cancelSession`, `designateActualHost`, `confirmSession`, `optOutOfSession`: Status ist nicht `scheduled`.        |
+| `22023` | `session_not_started`             | `confirmSession`: Der geplante Startzeitpunkt liegt noch in der Zukunft.                                                           |
 | `22023` | `actual_host_invalid`             | `designateActualHost`: Der angegebene tatsächliche Host ist keine aktive Mitgliedschaft derselben Gruppe.                          |
+| `22023` | `responsible_host_cannot_opt_out`  | `optOutOfSession`: Die eigene Mitgliedschaft ist der aktuell verantwortliche Host.                                                 |
+| `22023` | `host_has_opted_out`               | `updateSession`, `designateActualHost`: Das neu als Host ausgewählte Mitglied hat diese Session persönlich abgesagt.               |
 | `22023` | `username_empty`                  | `saveOwnProfile` und Profil-Trigger bei der Registrierung: Benutzername fehlt oder ist nach Normalisierung leer.                   |
 
 Die Positionsspeicherung gilt auch für mitgespeicherte `positionChanges` bei

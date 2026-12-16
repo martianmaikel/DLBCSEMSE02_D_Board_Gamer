@@ -12,8 +12,10 @@ import {
   leaveGroup,
   confirmSession,
   createSession,
+  designateActualHost,
   getSessionsForGroup,
   cancelSession,
+  optOutOfSession,
   createGroup,
   saveOwnProfile,
   type LeaveGroupResult,
@@ -191,7 +193,7 @@ describe('US2 memberships and access with local Supabase', () => {
 
     expect(updated.id).toBe(admittedMember.id);
     expect(updated.willing_to_host).toBe(true);
-    expect(updated.host_position).toBeNull();
+    expect(updated.host_position).toBe(1);
 
     await expect(
       setHostingWillingness({
@@ -205,7 +207,7 @@ describe('US2 memberships and access with local Supabase', () => {
       saveHostPositions(group.id, [
         {
           membershipId: admittedMember.id,
-          expectedPosition: null,
+          expectedPosition: 1,
           newPosition: 1,
         },
       ]),
@@ -215,7 +217,7 @@ describe('US2 memberships and access with local Supabase', () => {
 
     expect(visibleMembers.find((membership) => membership.id === admittedMember.id)).toMatchObject({
       willing_to_host: true,
-      host_position: null,
+      host_position: 1,
     });
 
     for (const membershipId of [creator.id, admittedOther.id]) {
@@ -284,6 +286,64 @@ describe('US2 memberships and access with local Supabase', () => {
 
     expect(history.find((membership) => membership.id === memberMembershipId)).toEqual(departed);
   });
+
+  it('returns each scheduled planned or actual host session once and preserves the sessions', async () => {
+    const foreign = await createHostingGroup();
+    await createSession({
+      groupId: foreign.group.id,
+      plannedHostMembershipId: foreign.memberMembershipId,
+      startsAt: '2099-01-01T18:00:00Z',
+      durationMinutes: 120,
+      location: { kind: 'new', address: 'Other group host departure location' },
+    });
+    const foreignSessionsBefore = await getSessionsForGroup(foreign.group.id);
+
+    const { group, ownerMembershipId, memberMembershipId } = await createHostingGroup();
+    const departingMember = (await getActiveMembersForGroup(group.id)).find(
+      (membership) => membership.id === memberMembershipId,
+    );
+    if (!departingMember) {
+      throw new Error('Host departure fixture has no member membership');
+    }
+
+    const schedule = (plannedHostMembershipId: string, startsAt: string) =>
+      createSession({
+        groupId: group.id,
+        plannedHostMembershipId,
+        startsAt,
+        durationMinutes: 120,
+        location: { kind: 'new', address: 'Host departure location' },
+      });
+
+    const planned = await schedule(memberMembershipId, '2020-02-01T18:00:00Z');
+    await designateActualHost(planned, ownerMembershipId);
+    const actual = await schedule(ownerMembershipId, '2099-02-01T18:00:00Z');
+    await designateActualHost(actual, memberMembershipId);
+    const both = await schedule(memberMembershipId, '2099-03-01T18:00:00Z');
+    await designateActualHost(both, memberMembershipId);
+    const cancelled = await schedule(memberMembershipId, '2099-04-01T18:00:00Z');
+    await cancelSession(cancelled);
+    const completed = await schedule(memberMembershipId, '2020-05-01T18:00:00Z');
+    await schedule(ownerMembershipId, '2099-05-01T18:00:00Z');
+
+    await signIn(member.email, member.password);
+    await confirmSession(completed);
+    const sessionsBefore = await getSessionsForGroup(group.id);
+    const result = await leaveGroup({
+      groupId: group.id,
+      expectedJoinedAt: departingMember.joined_at,
+      expectedAdminMembershipId: ownerMembershipId,
+      successorMembershipId: null,
+    });
+
+    expect(result.groupDeleted).toBe(false);
+    expect([...result.affectedSessionIds].sort()).toEqual([planned.id, actual.id, both.id].sort());
+
+    await signIn(owner.email, owner.password);
+    await expect(getSessionsForGroup(group.id)).resolves.toEqual(sessionsBefore);
+    await expect(getSessionsForGroup(foreign.group.id)).resolves.toEqual(foreignSessionsBefore);
+  });
+
   it('reactivates the same membership with a new joining period and preserved session history', async () => {
     const { group, memberMembershipId } = await createHostingGroup();
 
@@ -341,7 +401,7 @@ describe('US2 memberships and access with local Supabase', () => {
       user_id: member.id,
       is_active: true,
       willing_to_host: true,
-      host_position: null,
+      host_position: 4,
     });
 
     expect(Date.parse(rejoined.joined_at ?? '')).toBeGreaterThan(
@@ -378,6 +438,49 @@ describe('US2 memberships and access with local Supabase', () => {
 
     await expect(getActiveMembersForGroup(group.id)).resolves.toContainEqual(rejoined);
   });
+
+  it('readmits an unwilling member without assigning a hosting position', async () => {
+    const { group, memberMembershipId, ownerMembershipId, otherMembershipId } =
+      await createHostingGroup();
+    await signIn(member.email, member.password);
+    const optedOut = await setHostingWillingness({
+      groupId: group.id,
+      expectedWillingness: true,
+      newWillingness: false,
+    });
+    const departed = expectRetainedMembership(
+      await leaveGroup({
+        groupId: group.id,
+        expectedJoinedAt: optedOut.joined_at,
+        expectedAdminMembershipId: ownerMembershipId,
+        successorMembershipId: null,
+      }),
+    );
+
+    await signIn(owner.email, owner.password);
+    const rejoined = await admitGroupMember({
+      groupId: group.id,
+      userId: member.id,
+      expectedMembership: departed,
+    });
+    expect(rejoined).toMatchObject({
+      id: memberMembershipId,
+      is_active: true,
+      willing_to_host: false,
+      host_position: null,
+    });
+    expect(
+      (await getActiveMembersForGroup(group.id)).map(({ id, host_position }) => [
+        id,
+        host_position,
+      ]),
+    ).toEqual([
+      [ownerMembershipId, 1],
+      [otherMembershipId, 3],
+      [memberMembershipId, null],
+    ]);
+  });
+
   it('persists administrator succession on departure without restoring it on rejoining', async () => {
     const { group, ownerMembershipId, memberMembershipId } = await createHostingGroup();
     const membersBefore = await getActiveMembersForGroup(group.id);
@@ -429,7 +532,7 @@ describe('US2 memberships and access with local Supabase', () => {
     expect(rejoined).toMatchObject({
       id: ownerMembershipId,
       is_active: true,
-      host_position: null,
+      host_position: 4,
     });
 
     await signIn(owner.email, owner.password);
@@ -548,6 +651,12 @@ describe('US2 memberships and access with local Supabase', () => {
       durationMinutes: 120,
       location: { kind: 'new', address: 'Deleted cancelled session location' },
     });
+    await signIn(otherMember.email, otherMember.password);
+    await optOutOfSession(cancelled.id);
+    const memberDeletion = await supabase.from('groups').delete().eq('id', group.id);
+    expect(memberDeletion.error).toMatchObject({ code: '42501' });
+
+    await signIn(owner.email, owner.password);
     await cancelSession(cancelled);
     await createSession({
       groupId: group.id,
@@ -582,6 +691,17 @@ describe('US2 memberships and access with local Supabase', () => {
     expect(await getMembersForGroupIncludingInactive(group.id)).toHaveLength(3);
     expect(await getActiveMembersForGroup(group.id)).toEqual([administrator]);
     expect(await getSessionsForGroup(group.id)).toHaveLength(3);
+    const retainedOptOuts = await fixtureAdmin
+      .from('session_opt_outs')
+      .select('*')
+      .eq('group_id', group.id);
+    expect(retainedOptOuts.error).toBeNull();
+    expect(retainedOptOuts.data).toEqual([
+      { group_id: group.id, session_id: cancelled.id, membership_id: otherMembershipId },
+    ]);
+
+    const adminDeletion = await supabase.from('groups').delete().eq('id', group.id);
+    expect(adminDeletion.error).toMatchObject({ code: '42501' });
 
     const input = {
       groupId: group.id,
@@ -589,13 +709,17 @@ describe('US2 memberships and access with local Supabase', () => {
       expectedAdminMembershipId: ownerMembershipId,
       successorMembershipId: null,
     };
-    await expect(leaveGroup(input)).resolves.toEqual({ groupDeleted: true, membership: null });
+    await expect(leaveGroup(input)).resolves.toEqual({
+      groupDeleted: true,
+      membership: null,
+      affectedSessionIds: [],
+    });
 
     // Service-role reads distinguish actual deletion from revoked RLS visibility.
     const deletedGroup = await fixtureAdmin.from('groups').select('*').eq('id', group.id);
     expect(deletedGroup.error).toBeNull();
     expect(deletedGroup.data).toEqual([]);
-    for (const table of ['sessions', 'locations', 'memberships'] as const) {
+    for (const table of ['sessions', 'locations', 'memberships', 'session_opt_outs'] as const) {
       const result = await fixtureAdmin.from(table).select('*').eq('group_id', group.id);
       expect(result.error).toBeNull();
       expect(result.data).toEqual([]);
@@ -722,6 +846,7 @@ describe('US2 memberships and access with local Supabase', () => {
     ).resolves.toEqual({
       groupDeleted: true,
       membership: null,
+      affectedSessionIds: [],
     });
   });
 
@@ -737,7 +862,10 @@ describe('US2 memberships and access with local Supabase', () => {
     const successes = results.filter((result) => result.status === 'fulfilled');
     const failures = results.filter((result) => result.status === 'rejected');
     expect(successes).toEqual([
-      { status: 'fulfilled', value: { groupDeleted: true, membership: null } },
+      {
+        status: 'fulfilled',
+        value: { groupDeleted: true, membership: null, affectedSessionIds: [] },
+      },
     ]);
     expect(failures).toHaveLength(1);
     expect(failures[0].reason).toMatchObject({ code: '42501' });
@@ -842,7 +970,7 @@ describe('US2 memberships and access with local Supabase', () => {
       user_id: otherMember.id,
       is_active: true,
       willing_to_host: true,
-      host_position: null,
+      host_position: 3,
     });
 
     await expect(getActiveMembersForGroup(group.id)).resolves.toHaveLength(4);

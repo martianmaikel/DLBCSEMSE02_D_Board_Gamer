@@ -34,15 +34,16 @@ describe('leaveGroup', () => {
     mockSingle.mockReset();
   });
 
-  it('returns the retained membership and passes the administrator successor', async () => {
+  it('returns the retained membership and affected session IDs and passes the successor', async () => {
     mockSingle.mockResolvedValue({
-      data: { group_deleted: false, membership },
+      data: { group_deleted: false, membership, affected_session_ids: ['session-1', 'session-2'] },
       error: null,
     });
 
     await expect(leaveGroup({ ...input, successorMembershipId: 'membership-2' })).resolves.toEqual({
       groupDeleted: false,
       membership,
+      affectedSessionIds: ['session-1', 'session-2'],
     });
     expect(mockRpc).toHaveBeenCalledWith('leave_group', {
       target_group_id: input.groupId,
@@ -54,11 +55,15 @@ describe('leaveGroup', () => {
 
   it('returns group deletion without a retained membership', async () => {
     mockSingle.mockResolvedValue({
-      data: { group_deleted: true, membership: null },
+      data: { group_deleted: true, membership: null, affected_session_ids: [] },
       error: null,
     });
 
-    await expect(leaveGroup(input)).resolves.toEqual({ groupDeleted: true, membership: null });
+    await expect(leaveGroup(input)).resolves.toEqual({
+      groupDeleted: true,
+      membership: null,
+      affectedSessionIds: [],
+    });
     expect(mockRpc).toHaveBeenCalledWith('leave_group', {
       target_group_id: input.groupId,
       expected_joined_at: input.expectedJoinedAt,

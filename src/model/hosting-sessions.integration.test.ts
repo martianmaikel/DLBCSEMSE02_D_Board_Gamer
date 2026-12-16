@@ -294,6 +294,10 @@ describe('US2 hosting sessions with local Supabase', () => {
       durationMinutes: 120,
       location: { kind: 'new', address: 'Original location' },
     });
+    const positionsBefore = await getActiveMembersForGroup(group.id);
+    const nullPositionChanges = [
+      { membership_id: ownerMembershipId, expected_position: 1, new_position: null },
+    ];
     const validArgs = {
       planned_host_id: ownerMembershipId,
       session_starts_at: session.starts_at,
@@ -320,6 +324,15 @@ describe('US2 hosting sessions with local Supabase', () => {
         hint: 'location_address_empty',
       },
       { overrides: { position_changes: {} }, hint: 'position_changes_not_array' },
+      {
+        overrides: {
+          session_location_id: undefined,
+          new_location_address: 'Rolled-back location',
+          session_duration_minutes: 180,
+          position_changes: nullPositionChanges,
+        },
+        hint: 'host_position_invalid',
+      },
     ];
 
     for (const { overrides, hint } of cases) {
@@ -340,6 +353,15 @@ describe('US2 hosting sessions with local Supabase', () => {
       position_changes: {},
     });
     expect(cancellation.error).toMatchObject({ code: '22023', hint: 'position_changes_not_array' });
+    const nullPositionCancellation = await supabase.rpc('cancel_session', {
+      target_session_id: session.id,
+      expected_session: session,
+      position_changes: nullPositionChanges,
+    });
+    expect(nullPositionCancellation.error).toMatchObject({
+      code: '22023',
+      hint: 'host_position_invalid',
+    });
     await expect(designateActualHost(session, foreign.ownerMembershipId)).rejects.toMatchObject({
       code: '22023',
       hint: 'actual_host_invalid',
@@ -347,6 +369,13 @@ describe('US2 hosting sessions with local Supabase', () => {
     await expect(getSessionsForGroup(group.id)).resolves.toEqual([
       { ...session, location: expect.objectContaining({ id: session.location_id }) },
     ]);
+    await expect(getActiveMembersForGroup(group.id)).resolves.toEqual(positionsBefore);
+    const locations = await supabase
+      .from('locations')
+      .select('id')
+      .eq('group_id', group.id)
+      .throwOnError();
+    expect(locations.data).toEqual([{ id: session.location_id }]);
   });
 
   it('rolls back the session, new location and positions when a coupled save fails', async () => {
@@ -469,6 +498,35 @@ describe('US2 hosting sessions with local Supabase', () => {
       }),
     ).rejects.toMatchObject({ code: '22023', hint: 'session_not_scheduled' });
   });
+
+  it.each(['planned', 'designated'] as const)(
+    'rejects early confirmation by the %s host without changing the session or hosting order',
+    async (host) => {
+      const { group, memberMembershipId, otherMembershipId } = await createHostingGroup();
+      const scheduled = await createSession({
+        groupId: group.id,
+        plannedHostMembershipId: memberMembershipId,
+        startsAt: '2099-06-01T18:00:00Z',
+        durationMinutes: 120,
+        location: { kind: 'new', address: 'US2 future confirmation location' },
+      });
+      const session =
+        host === 'designated' ? await designateActualHost(scheduled, otherMembershipId) : scheduled;
+      const caller = host === 'designated' ? otherMember : member;
+
+      await expect(confirmSession(session)).rejects.toMatchObject({ code: '42501' });
+      await signIn(caller.email, caller.password);
+      const sessionsBefore = await getSessionsForGroup(group.id);
+      const membersBefore = await getActiveMembersForGroup(group.id);
+
+      await expect(confirmSession(session)).rejects.toMatchObject({
+        code: '22023',
+        hint: 'session_not_started',
+      });
+      await expect(getSessionsForGroup(group.id)).resolves.toEqual(sessionsBefore);
+      await expect(getActiveMembersForGroup(group.id)).resolves.toEqual(membersBefore);
+    },
+  );
 
   it('allows only the planned host to confirm when no actual host is designated', async () => {
     const { group, memberMembershipId } = await createHostingGroup();

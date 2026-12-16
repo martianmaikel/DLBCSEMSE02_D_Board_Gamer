@@ -60,7 +60,7 @@ export type HostingWillingnessInput = {
 export type HostPositionChange = {
   membershipId: string;
   expectedPosition: number | null;
-  newPosition: number | null;
+  newPosition: number;
 };
 
 // Internal serialization helper, also used by session storage operations.
@@ -114,7 +114,8 @@ export type LeaveGroupInput = {
 };
 
 export type LeaveGroupResult =
-  { groupDeleted: false; membership: Membership } | { groupDeleted: true; membership: null };
+  | { groupDeleted: false; membership: Membership; affectedSessionIds: string[] }
+  | { groupDeleted: true; membership: null; affectedSessionIds: string[] };
 
 export async function admitGroupMember(input: AdmitGroupMemberInput): Promise<Membership> {
   return modelRequest(
@@ -163,14 +164,18 @@ export async function leaveGroup(input: LeaveGroupInput): Promise<LeaveGroupResu
   );
 
   if (data.group_deleted === true && data.membership === null) {
-    return { groupDeleted: true, membership: null };
+    return { groupDeleted: true, membership: null, affectedSessionIds: data.affected_session_ids };
   }
 
   if (data.group_deleted === false) {
     if (!data.membership) {
       throw new ModelError('unexpected_response', 'Group departure returned no membership');
     }
-    return { groupDeleted: false, membership: data.membership };
+    return {
+      groupDeleted: false,
+      membership: data.membership,
+      affectedSessionIds: data.affected_session_ids,
+    };
   }
 
   throw new ModelError('unexpected_response', 'Group departure returned an inconsistent result');
