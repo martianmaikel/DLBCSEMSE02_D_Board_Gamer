@@ -5,9 +5,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 // Navigationstypen
 type RootStackParamList = {
   Startseite: undefined;
-  Anmelden: undefined;
-  Registrieren: undefined;
-  Hauptbereich: undefined;
+  Hauptmenü: undefined;
 };  
 
 type HomeScreenProps = NativeStackScreenProps<
@@ -20,7 +18,7 @@ export default function HomeScreen({ navigation }: HomeScreenProps) {
   return (
     <View style={styles.container}>
       <Image
-        source={require('../D&D.jpg')}
+        source={require('../../../assets/DnDhomescreen.jpg')}
         style={styles.backgroundImage}
         resizeMode="stretch"
       />
@@ -33,7 +31,7 @@ export default function HomeScreen({ navigation }: HomeScreenProps) {
         <View style={styles.homeButtons}>
           <Pressable
             style={styles.button}
-            onPress={() => navigation.navigate('Anmelden')}
+            onPress={() => navigation.navigate('Hauptmenü')}
           >
             <Text style={styles.buttonText}>Anmelden</Text>
           </Pressable>
