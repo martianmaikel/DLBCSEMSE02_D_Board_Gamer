@@ -15,3 +15,13 @@ export type {
 
 // Überschneidungen (E1)
 export type { ScheduleWarning, WarningKind } from './overlap/find-conflicts';
+
+// Termine (Anlegen und Absagen mit Rotation, Vertretung)
+export { cancelSession, createSession, setSubstituteHost } from './sessions/actions';
+export type { SavedSession, SessionDraft } from './sessions/actions';
+export type { SessionStatus, SessionSummary } from './sessions/summary';
+
+// Gastgeber-Rotation (Story 2)
+export { reorderHosts, setHostingWillingness, useHostRotation } from './rotation/rotation';
+export type { HostRotation } from './rotation/rotation';
+export type { GroupMember } from './groups/members';
